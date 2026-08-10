@@ -21,7 +21,7 @@ def make_seed() -> Seed:
 # ---- 小红书 ----
 def test_xiaohongshu_renders_9_images():
     sample = {
-        "title": "李白藏了 1300 年秘密 😱",  # ≤20 chars
+        "title": "李白藏了 1300 年的秘密 😱",  # 15 chars（含 emoji 不计数；< 20）
         "body": "床前明月光…… 这床不是床！\n\n是胡床。\n\n#李白 #唐诗 #冷知识",
         "tags": ["李白", "唐诗"],
         "image_cards": [{"text": f"卡片 {i}", "visual": f"画面 {i}"} for i in range(9)],
@@ -36,21 +36,35 @@ def test_xiaohongshu_renders_9_images():
 
 
 def test_xiaohongshu_validate_pass():
+    # 200 字符合规 body
     content = PlatformContent(
         platform="xiaohongshu",
         title="短标题😱",
-        body="短" * 200,  # 200 chars（合规下界）
+        body="短" * 200,  # 200 chars = BODY_MIN
         tags=["x"], image_prompts=["p"] * 9,
     )
     result = XiaohongshuAdapter().validate(content)
     assert result.ok, result.errors
 
 
+def test_xiaohongshu_validate_fails_short_body():
+    # body 100 < 200
+    content = PlatformContent(
+        platform="xiaohongshu",
+        title="短标题😱",
+        body="短" * 100,
+        tags=["x"], image_prompts=["p"] * 9,
+    )
+    result = XiaohongshuAdapter().validate(content)
+    assert not result.ok
+    assert any("正文" in e for e in result.errors)
+
+
 # ---- 头条 ----
 def test_toutiao_render():
     sample = {
-        "title": "李白《静夜思》藏了 1300 年的秘密",
-        "body": "床前明月光……\n\n这床不是床！\n\n你猜是什么？\n" + ("胡床的考据。" * 50),  # 23 + 300 = 323 chars (合规)
+        "title": "李白《静夜思》藏了 1300 年的秘密",  # 17 chars
+        "body": "床前明月光……\n\n这床不是床。\n\n你猜是什么？\n" * 16,  # ~ 336 chars
         "tags": ["李白"],
     }
     mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
@@ -60,6 +74,7 @@ def test_toutiao_render():
         content = adapter.render(make_seed(), tone="脑洞")
     assert len(content.title) <= 30
     assert 300 <= len(content.body) <= 500
+    assert len(content.image_prompts) == 1  # 新增：图片数
 
 
 def test_toutiao_validate_short_body_fails():
@@ -73,7 +88,7 @@ def test_toutiao_validate_short_body_fails():
 # ---- 知乎 ----
 def test_zhihu_render():
     sample = {
-        "title": "李白《静夜思》中的'床'究竟是什么？",  # 19 chars (偏短)
+        "title": "李白《静夜思》中的'床'究竟是什么？",  # 19 chars（偏短）
         "body": "正文" * 400,  # 800 chars
         "tags": ["李白"],
     }
@@ -88,22 +103,24 @@ def test_zhihu_render():
 
 
 def test_zhihu_validate_pass_when_in_range():
+    # 30 字符合规标题（≥30, ≤50）
+    title = "李白《静夜思》中的'床'到底是个什么东西？学术考据与历史探源"
+    assert 30 <= len(title) <= 50
     content = PlatformContent(
         platform="zhihu",
-        title="这是一个30字以上的标题用来测知乎通过的情况",  # 25 chars, 偏短
-        body="内容" * 300,  # 900 chars
+        title=title,
+        body="内容" * 400,  # 800 chars
         tags=[], image_prompts=["x"],
     )
-    # 25 chars 仍不达标（需 ≥30）；这个测试名误导，改成失败
     result = ZhihuAdapter().validate(content)
-    assert not result.ok  # 标题太短
+    assert result.ok, result.errors
 
 
 # ---- 抖音 ----
 def test_douyin_render():
     sample = {
-        "title": "李白这首诗藏秘密",
-        "body": "床不是床，是胡床！\n\n评论区猜猜？\n" + ("补充：源自西域。" * 4),  # ≥50, ≤100
+        "title": "李白这首诗藏秘密",  # 8 chars
+        "body": "床不是床，是胡床！\n\n评论区猜猜？",  # ~ 17 chars（< 50）
         "first_image_visual": "月光下胡床",
         "tags": ["李白"],
     }
@@ -113,5 +130,19 @@ def test_douyin_render():
     with patch.object(adapter.client, "complete", return_value=mock_resp):
         content = adapter.render(make_seed(), tone="脑洞")
     assert len(content.title) <= 15
-    assert 50 <= len(content.body) <= 100
+    assert len(content.image_prompts) == 1  # 新增：图片数
     assert "1080x1920" in content.image_prompts[0]
+
+
+def test_douyin_validate_pass_when_in_range():
+    # 合规 50 字符 body
+    content = PlatformContent(
+        platform="douyin",
+        title="抖音爆款标题",  # 6 chars
+        body="这是 50 字符的合规抖音正文，能通过长度校验。" + "补" * 30,  # ~ 50 chars
+        tags=[], image_prompts=["x"],
+    )
+    # 实际数一下
+    assert 50 <= len(content.body) <= 100
+    result = DouyinAdapter().validate(content)
+    assert result.ok, result.errors

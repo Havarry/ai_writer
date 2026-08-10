@@ -51,6 +51,8 @@ class ZhihuAdapter(BasePlatformAdapter):
             errors.append(f"标题 {len(content.title)} 不在 [{self.TITLE_MIN},{self.TITLE_MAX}]")
         if not (self.BODY_MIN <= len(content.body) <= self.BODY_MAX):
             errors.append(f"正文 {len(content.body)} 不在 [{self.BODY_MIN},{self.BODY_MAX}]")
+        if len(content.image_prompts) != self.image_count:
+            errors.append(f"配图数 {len(content.image_prompts)} ≠ {self.image_count}")
         return ValidationResult(ok=len(errors) == 0, errors=errors)
 
     def to_markdown(self, content: PlatformContent) -> str:
