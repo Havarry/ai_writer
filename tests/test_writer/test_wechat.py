@@ -3,7 +3,9 @@ import json
 import pytest
 from unittest.mock import MagicMock, patch
 from src.writer.platforms.wechat import WechatAdapter
-from src.writer.platforms.base import PlatformContent
+from src.writer.platforms.base import (
+    PlatformContent, ValidationResult, _parse_json_response, AdapterResponseError,
+)
 from src.knowledge_base.models import Seed
 
 
@@ -37,8 +39,7 @@ def make_seed() -> Seed:
     )
 
 
-def test_render_parses_response(monkeypatch):
-    monkeypatch.setenv("MINIMAX_API_KEY", "test_key")
+def test_render_parses_response():
     sample_json = json.dumps({
         "title": "李白《静夜思》的'床'不是床",
         "body": SAMPLE_BODY,
@@ -46,7 +47,6 @@ def test_render_parses_response(monkeypatch):
     }, ensure_ascii=False)
     mock_resp = MagicMock()
     mock_resp.text = sample_json
-    mock_resp.usage = MagicMock(input_tokens=100, output_tokens=500)
     adapter = WechatAdapter()
     with patch.object(adapter.client, "complete", return_value=mock_resp):
         content = adapter.render(make_seed(), tone="学术")
@@ -54,13 +54,18 @@ def test_render_parses_response(monkeypatch):
     assert "床" in content.title
     assert len(content.body) >= 1500
     assert len(content.image_prompts) == 1
+    # meta 形状契约
+    assert content.meta["seed_id"] == "poem_0001"
+    assert content.meta["tone"] == "学术"
+    assert content.meta["poem_title"] == "静夜思"
+    assert content.meta["poem_author"] == "李白"
 
 
-def test_validate_ok_when_in_range(monkeypatch):
-    monkeypatch.setenv("MINIMAX_API_KEY", "test_key")
+def test_validate_ok_when_in_range():
+    # 17 中文字符（python len 对中文按 codepoint 计数）
     content = PlatformContent(
         platform="wechat",
-        title="一二三四五六七八九十一二三四五二〇",  # 20 中文字符
+        title="一二三四五六七八九十一二三四五二〇",
         body=SAMPLE_BODY,
         tags=["x"],
         image_prompts=["img prompt"],
@@ -69,8 +74,7 @@ def test_validate_ok_when_in_range(monkeypatch):
     assert result.ok, result.errors
 
 
-def test_validate_fails_short_title(monkeypatch):
-    monkeypatch.setenv("MINIMAX_API_KEY", "test_key")
+def test_validate_fails_short_title():
     content = PlatformContent(
         platform="wechat", title="短", body=SAMPLE_BODY,
         tags=[], image_prompts=["x"],
@@ -80,11 +84,11 @@ def test_validate_fails_short_title(monkeypatch):
     assert any("标题" in e for e in result.errors)
 
 
-def test_validate_fails_short_body(monkeypatch):
-    monkeypatch.setenv("MINIMAX_API_KEY", "test_key")
+def test_validate_fails_short_body():
+    # 用合规标题（17 字符）只测 body 失败路径
     content = PlatformContent(
         platform="wechat",
-        title="正好十六字标题再加一字",
+        title="一二三四五六七八九十一二三四五二〇",  # 17 字符（合规）
         body="太短",
         tags=[], image_prompts=["x"],
     )
@@ -93,8 +97,7 @@ def test_validate_fails_short_body(monkeypatch):
     assert any("正文" in e for e in result.errors)
 
 
-def test_to_markdown_includes_title_and_image(monkeypatch):
-    monkeypatch.setenv("MINIMAX_API_KEY", "test_key")
+def test_to_markdown_includes_title_and_image():
     content = PlatformContent(
         platform="wechat",
         title="测试标题", body=SAMPLE_BODY,
@@ -104,3 +107,42 @@ def test_to_markdown_includes_title_and_image(monkeypatch):
     assert "# 测试标题" in md
     assert "img1" in md
     assert "#李白" in md
+
+
+# --- 共享工具测试 ---
+
+def test_parse_json_response_handles_plain():
+    assert _parse_json_response('{"a": 1}') == {"a": 1}
+
+
+def test_parse_json_response_handles_markdown_fence():
+    text = '```json\n{"a": 1}\n```'
+    assert _parse_json_response(text) == {"a": 1}
+
+
+def test_parse_json_response_handles_prose_before_fence():
+    text = '下面是结果：\n```json\n{"a": 1}\n```'
+    assert _parse_json_response(text) == {"a": 1}
+
+
+def test_parse_json_response_raises_on_invalid():
+    with pytest.raises(AdapterResponseError, match="Failed to parse"):
+        _parse_json_response("not json at all")
+
+
+def test_render_raises_adapter_response_error_on_malformed():
+    """M3 返回非 JSON 时，render 应抛 AdapterResponseError。"""
+    mock_resp = MagicMock()
+    mock_resp.text = "i don't know how to JSON"
+    adapter = WechatAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        with pytest.raises(AdapterResponseError):
+            adapter.render(make_seed(), tone="学术")
+
+
+def test_load_prompts_file_missing_raises_clear_error(tmp_path):
+    """YAML 缺失应给清晰错误，不是裸 FileNotFoundError。"""
+    from src.writer.platforms import base as base_mod
+    missing = tmp_path / "nope.yaml"
+    with pytest.raises(FileNotFoundError, match="Prompt template not found"):
+        base_mod._load_prompts(missing)

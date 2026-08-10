@@ -1,26 +1,20 @@
 """公众号适配器。"""
-import json
 from typing import Optional
-import yaml
 from src.writer.platforms.base import (
-    BasePlatformAdapter, PlatformContent, ValidationResult, Tone
+    BasePlatformAdapter, PlatformContent, ValidationResult, Tone,
+    _load_prompts, _parse_json_response,
 )
 from src.knowledge_base.models import Seed
 from src.minimax_client import MinimaxClient
-from src.utils.config import project_root
 
 
-PROMPT_PATH = project_root() / "config" / "prompts" / "wechat.yaml"
-
-
-def _load_prompts() -> dict:
-    return yaml.safe_load(PROMPT_PATH.read_text(encoding="utf-8"))
+PROMPT_PATH = BasePlatformAdapter.prompt_path("wechat.yaml")
 
 
 class WechatAdapter(BasePlatformAdapter):
     platform = "wechat"
     default_tone = Tone.ACADEMIC
-    image_count = 1  # 1 张题图
+    image_count = 1
 
     TITLE_MIN = 16
     TITLE_MAX = 25
@@ -29,7 +23,7 @@ class WechatAdapter(BasePlatformAdapter):
 
     def __init__(self, client: Optional[MinimaxClient] = None, prompts: dict = None):
         super().__init__(client=client or MinimaxClient())
-        self.prompts = prompts or _load_prompts()
+        self.prompts = prompts if prompts is not None else _load_prompts(PROMPT_PATH)
 
     def render(self, seed: Seed, tone: str, today_hot: str = "") -> PlatformContent:
         user = self.prompts["user_template"].format(
@@ -48,13 +42,7 @@ class WechatAdapter(BasePlatformAdapter):
             max_tokens=4096,
             temperature=0.7,
         )
-        raw = result.text.strip()
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-            raw = raw.strip()
-        data = json.loads(raw)
+        data = _parse_json_response(result.text)
         return PlatformContent(
             platform=self.platform,
             title=data["title"],
