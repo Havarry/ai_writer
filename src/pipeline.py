@@ -1,12 +1,12 @@
 """主 pipeline：串联所有模块跑一次生成。
 
-单点失败不中断整条链路——每个环节自己 try/except 并写 incidents.log，
-最终尽可能多地产出内容（缺图不缺文，缺预审不缺文）。
+设计原则：每个阶段都有 try/except 包裹，失败 log_incident 后降级或返回
+错误 dict 而不是抛出。pipeline 整体失败也不能让 scheduler 整个挂掉。
 """
 import datetime
 import json
-import logging
 import sqlite3
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from src.image_gen.generator import ImageGenerator
@@ -24,9 +24,6 @@ from src.writer.platforms.toutiao import ToutiaoAdapter
 from src.writer.platforms.wechat import WechatAdapter
 from src.writer.platforms.xiaohongshu import XiaohongshuAdapter
 from src.writer.platforms.zhihu import ZhihuAdapter
-
-logger = logging.getLogger(__name__)
-
 
 ADAPTERS = {
     "wechat": WechatAdapter,
@@ -47,13 +44,20 @@ def _init_db() -> None:
                 title TEXT, body TEXT, tags TEXT, status TEXT
             )
         """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_articles_date ON articles(date)
+        """)
         conn.commit()
 
 
 def _ensure_seeds(min_count: int = 10) -> List[Seed]:
-    """保证知识库里有足够的 verified seeds。采集失败时返回已有 seeds，不抛。"""
+    """保证知识库里有足够的 verified seeds。任何异常都返回已有列表（不抛）。"""
     seeds_path = data_dir() / "seeds.json"
-    seeds = load_seeds(seeds_path)
+    try:
+        seeds = load_seeds(seeds_path)
+    except Exception as e:
+        log_incident("load_seeds", f"{type(e).__name__}: {e}", final_state="failed")
+        return []
     verified = [s for s in seeds if s.verified]
     if len(verified) >= min_count:
         return seeds
@@ -70,16 +74,37 @@ def _ensure_seeds(min_count: int = 10) -> List[Seed]:
 
 
 def _save_article_record(
-    date_str: str, seed: Seed, contents: Dict[str, PlatformContent]
+    date_str: str,
+    seed: Seed,
+    contents: Dict[str, PlatformContent],
+    review=None,
+    out_dir: Optional[Path] = None,
 ) -> None:
+    """INSERT 每个平台 1 行，status 按 review 结果 + markdown 是否落盘计算。"""
     db_path = data_dir() / "articles.db"
+    out_dir = out_dir if out_dir is not None else output_dir(date_str)
+    review_passed: Dict[str, bool] = {}
+    if review is not None:
+        for plat, pr in getattr(review, "platforms", {}).items():
+            review_passed[plat] = bool(getattr(pr, "all_pass", False))
     with sqlite3.connect(str(db_path)) as conn:
         for platform, content in contents.items():
+            md_ok = (out_dir / f"{platform}.md").exists()
+            # 没有该平台的预审结论时，不因“缺预审”降级
+            review_ok = review_passed.get(platform, True)
+            if md_ok and review_ok:
+                status = "ready"
+            elif not md_ok and not review_ok:
+                status = "partial"
+            elif not md_ok:
+                status = "markdown_failed"
+            else:
+                status = "review_failed"
             conn.execute(
                 """INSERT INTO articles (date, seed_id, platform, title, body, tags, status)
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (date_str, seed.id, platform, content.title, content.body,
-                 json.dumps(content.tags, ensure_ascii=False), "ready"),
+                 json.dumps(content.tags, ensure_ascii=False), status),
             )
         conn.commit()
 
@@ -87,22 +112,42 @@ def _save_article_record(
 def run_pipeline(
     date_str: Optional[str] = None, platforms: Optional[List[str]] = None
 ) -> dict:
-    """跑一次完整 pipeline，返回 {date, seed, platforms, review}。"""
+    """跑一次完整 pipeline。每步 try/except 包裹，失败 log + 降级/返回错误 dict。"""
     if date_str is None:
         date_str = datetime.date.today().isoformat()
     if platforms is None:
         platforms = list(ADAPTERS.keys())
 
-    _init_db()
+    # 1. DB 初始化（失败就让 pipeline 退）
+    try:
+        _init_db()
+    except Exception as e:
+        log_incident("init_db", f"{type(e).__name__}: {e}", final_state="failed")
+        return {"date": date_str, "error": f"init_db failed: {e}"}
+
+    # 2. 知识库（已自带降级）
     seeds = _ensure_seeds()
-    recent = Curator.load_recent_used_ids(days=60)
-    curator = Curator(seeds=seeds, recent_used_ids=recent, hot_keywords=[])
-    seed = curator.pick_seed()
+
+    # 3. 策展
+    try:
+        recent = Curator.load_recent_used_ids(days=60)
+        curator = Curator(seeds=seeds, recent_used_ids=recent)
+        seed = curator.pick_seed()
+    except Exception as e:
+        log_incident("curator", f"{type(e).__name__}: {e}", final_state="failed")
+        return {"date": date_str, "error": f"curator failed: {e}"}
     if seed is None:
         log_incident("curator", "无可用主题", final_state="failed")
         return {"date": date_str, "error": "无可用主题"}
 
-    out_dir = output_dir(date_str)
+    # 4. 输出目录
+    try:
+        out_dir = output_dir(date_str)
+    except Exception as e:
+        log_incident("output_dir", f"{type(e).__name__}: {e}", final_state="failed")
+        return {"date": date_str, "error": f"output_dir failed: {e}"}
+
+    # 5. 5 平台生成（单平台失败只丢该平台）
     adapters = {}
     contents: Dict[str, PlatformContent] = {}
     for p in platforms:
@@ -114,17 +159,20 @@ def run_pipeline(
             log_incident(f"platform_{p}", str(e), final_state="failed")
             continue
 
-    # 去 AI 味（原地改写 content.body）
-    contents = polish_all(contents)
+    # 6. 去 AI 味（原地改写 content.body）
+    try:
+        contents = polish_all(contents)
+    except Exception as e:
+        log_incident("polish", f"{type(e).__name__}: {e}", final_state="failed")
 
-    # Kimi 预审
+    # 7. Kimi 预审
     review = None
     try:
         review = Reviewer().review(contents, seed, date_str=date_str)
     except Exception as e:
         log_incident("reviewer", str(e), final_state="failed")
 
-    # 写文件
+    # 8. 写 markdown
     for p, content in contents.items():
         try:
             md = adapters[p].to_markdown(content)
@@ -132,7 +180,7 @@ def run_pipeline(
         except Exception as e:
             log_incident(f"write_{p}", str(e), final_state="failed")
 
-    # 配图（5 平台共 13 张）
+    # 9. 配图（5 平台共 13 张）
     try:
         gen = ImageGenerator(output_dir=out_dir / "images")
         for p, content in contents.items():
@@ -148,7 +196,19 @@ def run_pipeline(
     except Exception as e:
         log_incident("image_gen", str(e), final_state="failed")
 
-    _save_article_record(date_str, seed, contents)
+    # 10. 写 SQLite（带状态判定）
+    try:
+        _save_article_record(date_str, seed, contents, review=review, out_dir=out_dir)
+    except Exception as e:
+        log_incident("save_article", f"{type(e).__name__}: {e}", final_state="failed")
+        return {
+            "date": date_str,
+            "seed": seed.to_dict(),
+            "platforms": list(contents.keys()),
+            "review": review.to_dict() if review else None,
+            "warning": f"markdown saved but db write failed: {e}",
+        }
+
     return {
         "date": date_str,
         "seed": seed.to_dict(),

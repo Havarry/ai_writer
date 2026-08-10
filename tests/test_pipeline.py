@@ -5,9 +5,26 @@ import sqlite3
 import pytest
 
 from src.knowledge_base.models import Seed
-from src.pipeline import ADAPTERS, _ensure_seeds, _init_db, run_pipeline
-from src.reviewer.reviewer import ReviewReport
+from src.pipeline import (
+    ADAPTERS,
+    _ensure_seeds,
+    _init_db,
+    _save_article_record,
+    run_pipeline,
+)
+from src.reviewer.reviewer import PlatformReview, ReviewReport
 from src.writer.platforms.base import PlatformContent
+
+
+def make_platform_review(platform: str, passed: bool) -> PlatformReview:
+    check = {"pass": passed}
+    return PlatformReview(
+        platform=platform,
+        sensitivity=dict(check),
+        ai_flavor=dict(check),
+        fact_check=dict(check),
+        format_check=dict(check),
+    )
 
 
 def make_seed(idx: int = 1) -> Seed:
@@ -159,3 +176,157 @@ def test_run_pipeline_no_seed_returns_error(isolated_dirs, monkeypatch):
 
     assert result["error"] == "无可用主题"
     assert "curator" in {i["module"] for i in read_incidents(tmp_path)}
+
+
+def test_pipeline_handles_load_seeds_failure(isolated_dirs, monkeypatch):
+    """seeds.json 损坏时不崩，记 incident 并返回 error dict。"""
+    tmp_path = isolated_dirs
+
+    def boom(path):
+        raise ValueError("malformed JSON")
+
+    monkeypatch.setattr("src.pipeline.load_seeds", boom)
+    # 采集也走不通（不联网）
+    monkeypatch.setattr("src.pipeline.SeedHarvester", lambda *a, **k: None)
+
+    result = run_pipeline(date_str="2026-08-10")
+
+    assert "error" in result
+    modules = {i["module"] for i in read_incidents(tmp_path)}
+    assert "load_seeds" in modules
+
+
+def test_pipeline_handles_all_platforms_failing(isolated_dirs, monkeypatch):
+    """5 平台 render 全挂时，platforms 为空、pipeline 不崩，5 条 incident 都在。"""
+    tmp_path = isolated_dirs
+    seeds = [make_seed(i) for i in range(1, 11)]
+    monkeypatch.setattr("src.pipeline.load_seeds", lambda p: seeds)
+
+    def boom(self, seed, tone, today_hot=""):
+        raise RuntimeError("M3 down")
+
+    for platform in ADAPTERS:
+        monkeypatch.setattr(ADAPTERS[platform], "render", boom)
+
+    monkeypatch.setattr(
+        "src.pipeline.Reviewer.review",
+        lambda self, contents, seed, date_str=None: ReviewReport(
+            date=date_str, seed_id=seed.id
+        ),
+    )
+    monkeypatch.setattr(
+        "src.pipeline.ImageGenerator.generate_with_fallback",
+        lambda self, prompt, filename, size: None,
+    )
+
+    result = run_pipeline(date_str="2026-08-10")
+
+    assert result["platforms"] == []
+    modules = {i["module"] for i in read_incidents(tmp_path)}
+    for platform in ADAPTERS:
+        assert f"platform_{platform}" in modules
+
+    # DB 里 0 行，但表还在（没崩）
+    with sqlite3.connect(str(tmp_path / "articles.db")) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0] == 0
+
+
+def test_pipeline_handles_save_article_failure(isolated_dirs, monkeypatch):
+    """SQLite 写失败时返回 warning 而不是抛异常，markdown 仍然保留。"""
+    tmp_path = isolated_dirs
+    seeds = [make_seed(i) for i in range(1, 11)]
+    monkeypatch.setattr("src.pipeline.load_seeds", lambda p: seeds)
+
+    for platform in ADAPTERS:
+        monkeypatch.setattr(
+            ADAPTERS[platform],
+            "render",
+            lambda self, seed, tone, today_hot="", _p=platform: make_content(
+                _p, *_FAKE_CONTENTS[_p]
+            ),
+        )
+    monkeypatch.setattr(
+        "src.pipeline.Reviewer.review",
+        lambda self, contents, seed, date_str=None: ReviewReport(
+            date=date_str, seed_id=seed.id
+        ),
+    )
+    monkeypatch.setattr(
+        "src.pipeline.ImageGenerator.generate_with_fallback",
+        lambda self, prompt, filename, size: None,
+    )
+
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("src.pipeline._save_article_record", boom)
+
+    result = run_pipeline(date_str="2026-08-10")
+
+    assert "database is locked" in result["warning"]
+    assert sorted(result["platforms"]) == sorted(ADAPTERS)
+    assert "save_article" in {i["module"] for i in read_incidents(tmp_path)}
+    # markdown 已经落盘了，不因为 DB 挂掉丢内容
+    assert (tmp_path / "2026-08-10" / "wechat.md").exists()
+
+
+def test_pipeline_handles_output_dir_failure(isolated_dirs, monkeypatch):
+    """output_dir 建目录失败（如磁盘只读）时返回 error dict，不崩。"""
+    tmp_path = isolated_dirs
+    seeds = [make_seed(i) for i in range(1, 11)]
+    monkeypatch.setattr("src.pipeline.load_seeds", lambda p: seeds)
+
+    def boom(date_str):
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr("src.pipeline.output_dir", boom)
+
+    result = run_pipeline(date_str="2026-08-10")
+
+    assert "output_dir failed" in result["error"]
+    assert "output_dir" in {i["module"] for i in read_incidents(tmp_path)}
+
+
+def test_save_article_record_status_per_platform(isolated_dirs, monkeypatch):
+    """status 按平台分别算：ready / review_failed / markdown_failed。"""
+    tmp_path = isolated_dirs
+    _init_db()
+    out_dir = tmp_path / "2026-08-10"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    contents = {
+        "wechat": make_content("wechat", 2000),
+        "zhihu": make_content("zhihu", 1000),
+        "douyin": make_content("douyin", 80),
+    }
+    # wechat / zhihu 落了盘，douyin 没有 → markdown_failed
+    (out_dir / "wechat.md").write_text("x", encoding="utf-8")
+    (out_dir / "zhihu.md").write_text("x", encoding="utf-8")
+
+    review = ReviewReport(date="2026-08-10", seed_id="poem_0001")
+    review.platforms = {
+        "wechat": make_platform_review("wechat", True),
+        "zhihu": make_platform_review("zhihu", False),
+        "douyin": make_platform_review("douyin", True),
+    }
+
+    _save_article_record(
+        "2026-08-10", make_seed(1), contents, review=review, out_dir=out_dir
+    )
+
+    with sqlite3.connect(str(tmp_path / "articles.db")) as conn:
+        rows = dict(
+            conn.execute("SELECT platform, status FROM articles").fetchall()
+        )
+    assert rows["wechat"] == "ready"
+    assert rows["zhihu"] == "review_failed"
+    assert rows["douyin"] == "markdown_failed"
+
+
+def test_init_db_creates_date_index(isolated_dirs):
+    tmp_path = isolated_dirs
+    _init_db()
+    with sqlite3.connect(str(tmp_path / "articles.db")) as conn:
+        indexes = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'"
+        ).fetchall()
+    assert ("idx_articles_date",) in indexes

@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from src.utils.config import get, project_root, data_dir
@@ -72,12 +72,13 @@ def api_history():
 
 
 @app.post("/api/run-now")
-def api_run_now():
-    """手动触发今日生成（异步）。Task 13 接入调度器后改为真触发。"""
-    raise HTTPException(
-        status_code=503,
-        detail="调度器未启动，请用 python run.py 启动整个系统",
-    )
+def api_run_now(background_tasks: BackgroundTasks):
+    """手动触发今日生成。pipeline 是同步的且要跑几分钟，丢到后台任务里跑。"""
+    from src.pipeline import run_pipeline
+
+    today = datetime.date.today().isoformat()
+    background_tasks.add_task(run_pipeline, today)
+    return {"status": "triggered", "date": today}
 
 
 @app.get("/api/file")

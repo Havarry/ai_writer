@@ -1,4 +1,6 @@
 """测试仪表盘 API。"""
+import datetime
+
 from fastapi.testclient import TestClient
 from src.app import app
 
@@ -41,9 +43,20 @@ def test_api_today_does_not_create_dirs(monkeypatch, tmp_path):
     assert not clean.exists()  # GET 没有副作用
 
 
-def test_api_run_now_returns_503():
+def test_api_run_now_triggers_pipeline_in_background(monkeypatch):
+    """POST 立刻返回 triggered，pipeline 在后台任务里跑（不阻塞请求）。"""
+    calls = []
+    # api_run_now 里是函数内 import，patch 模块属性即可生效
+    monkeypatch.setattr("src.pipeline.run_pipeline", lambda date_str: calls.append(date_str))
+
     resp = client.post("/api/run-now")
-    assert resp.status_code == 503
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "triggered"
+    assert body["date"] == datetime.date.today().isoformat()
+    # TestClient 会在响应返回后执行 background task
+    assert calls == [datetime.date.today().isoformat()]
 
 
 def test_api_history_returns_iso_date_list(tmp_path, monkeypatch):
