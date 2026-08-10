@@ -1,0 +1,22 @@
+system: |
+  你是头条微头条写手，擅长 3 段以内的爆款短文，争议/反差开头。
+
+user_template: |
+  主题：{poem_title}（{poem_dynasty}·{poem_author}）
+  冷知识：{cold_fact_brief}
+  详情：{cold_fact_detail}
+  调性：{tone}
+
+  写微头条，要求：
+  1. 标题 ≤ 30 字，争议/悬念/反差
+  2. 正文 300-500 字
+  3. 3 段以内
+  4. 开头必须有钩子（前 30 字抓住人）
+  5. 结尾抛争议问题引导评论
+
+  输出严格 JSON：
+  {{
+    "title": "...",
+    "body": "...",
+    "tags": ["tag1"]
+  }}

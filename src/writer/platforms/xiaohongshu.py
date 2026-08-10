@@ -1,0 +1,82 @@
+"""小红书适配器。"""
+import json
+from typing import Optional
+from src.writer.platforms.base import (
+    BasePlatformAdapter, PlatformContent, ValidationResult, Tone,
+    _load_prompts, _parse_json_response,
+)
+from src.knowledge_base.models import Seed
+from src.minimax_client import MinimaxClient
+
+
+PROMPT_PATH = BasePlatformAdapter.prompt_path("xiaohongshu.yaml")
+
+
+class XiaohongshuAdapter(BasePlatformAdapter):
+    platform = "xiaohongshu"
+    default_tone = Tone.FUN
+    image_count = 9
+
+    TITLE_MAX = 20
+    BODY_MIN = 200
+    BODY_MAX = 500
+
+    def __init__(self, client: Optional[MinimaxClient] = None, prompts: dict = None):
+        super().__init__(client=client or MinimaxClient())
+        self.prompts = prompts if prompts is not None else _load_prompts(PROMPT_PATH)
+
+    def render(self, seed: Seed, tone: str, today_hot: str = "") -> PlatformContent:
+        user = self.prompts["user_template"].format(
+            poem_title=seed.poem_title, poem_dynasty=seed.poem_dynasty,
+            poem_author=seed.poem_author, cold_fact_brief=seed.cold_fact_brief,
+            cold_fact_detail=seed.cold_fact_detail, tone=tone,
+            today_hot=today_hot or "无",
+        )
+        result = self.client.complete(
+            system=self.prompts["system"], user=user,
+            max_tokens=3000, temperature=0.8,
+        )
+        data = _parse_json_response(result.text)
+        image_prompts = [
+            f"{c['visual']}，3:4 竖版 1242x1660，卡片风格，文字 '{c['text']}'"
+            for c in data.get("image_cards", [])
+        ]
+        # 兜底：少于 9 张补全
+        while len(image_prompts) < 9:
+            image_prompts.append(f"古风插画：{seed.cold_fact_brief}，3:4 竖版")
+        return PlatformContent(
+            platform=self.platform,
+            title=data["title"],
+            body=data["body"],
+            tags=data.get("tags", []),
+            image_prompts=image_prompts[:9],
+            meta={**self._build_meta(seed, tone), "image_cards": data.get("image_cards", [])},
+        )
+
+    def validate(self, content: PlatformContent) -> ValidationResult:
+        errors = []
+        if len(content.title) > self.TITLE_MAX:
+            errors.append(f"标题 {len(content.title)} > {self.TITLE_MAX}")
+        if not (self.BODY_MIN <= len(content.body) <= self.BODY_MAX):
+            errors.append(f"正文 {len(content.body)} 不在 [{self.BODY_MIN},{self.BODY_MAX}]")
+        if len(content.image_prompts) != 9:
+            errors.append(f"配图 {len(content.image_prompts)} ≠ 9")
+        return ValidationResult(ok=len(errors) == 0, errors=errors)
+
+    def to_markdown(self, content: PlatformContent) -> str:
+        tags_str = " ".join(f"#{t}" for t in content.tags)
+        images_md = "\n".join(
+            f"![图{i+1}]({p})" for i, p in enumerate(content.image_prompts)
+        )
+        return f"""# {content.title}
+
+{content.body}
+
+---
+
+**Tags**：{tags_str}
+
+**9 张图脚本**：
+
+{images_md}
+"""

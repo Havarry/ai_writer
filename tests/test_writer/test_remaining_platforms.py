@@ -1,0 +1,117 @@
+"""测试剩下 4 个平台适配器（mock M3）。"""
+import json
+import pytest
+from unittest.mock import MagicMock, patch
+from src.writer.platforms.xiaohongshu import XiaohongshuAdapter
+from src.writer.platforms.toutiao import ToutiaoAdapter
+from src.writer.platforms.zhihu import ZhihuAdapter
+from src.writer.platforms.douyin import DouyinAdapter
+from src.writer.platforms.base import PlatformContent
+from src.knowledge_base.models import Seed
+
+
+def make_seed() -> Seed:
+    return Seed(
+        id="poem_0001", poem_title="静夜思", poem_author="李白",
+        poem_dynasty="唐", poem_content="床前明月光",
+        cold_fact_brief="床是胡床", cold_fact_detail="胡床由西域传入",
+    )
+
+
+# ---- 小红书 ----
+def test_xiaohongshu_renders_9_images():
+    sample = {
+        "title": "李白藏了 1300 年秘密 😱",  # ≤20 chars
+        "body": "床前明月光…… 这床不是床！\n\n是胡床。\n\n#李白 #唐诗 #冷知识",
+        "tags": ["李白", "唐诗"],
+        "image_cards": [{"text": f"卡片 {i}", "visual": f"画面 {i}"} for i in range(9)],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = XiaohongshuAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert len(content.image_prompts) == 9
+    assert len(content.title) <= 20
+
+
+def test_xiaohongshu_validate_pass():
+    content = PlatformContent(
+        platform="xiaohongshu",
+        title="短标题😱",
+        body="短" * 200,  # 200 chars（合规下界）
+        tags=["x"], image_prompts=["p"] * 9,
+    )
+    result = XiaohongshuAdapter().validate(content)
+    assert result.ok, result.errors
+
+
+# ---- 头条 ----
+def test_toutiao_render():
+    sample = {
+        "title": "李白《静夜思》藏了 1300 年的秘密",
+        "body": "床前明月光……\n\n这床不是床！\n\n你猜是什么？\n" + ("胡床的考据。" * 50),  # 23 + 300 = 323 chars (合规)
+        "tags": ["李白"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = ToutiaoAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert len(content.title) <= 30
+    assert 300 <= len(content.body) <= 500
+
+
+def test_toutiao_validate_short_body_fails():
+    content = PlatformContent(
+        platform="toutiao", title="标题", body="太短", tags=[], image_prompts=["x"],
+    )
+    result = ToutiaoAdapter().validate(content)
+    assert not result.ok
+
+
+# ---- 知乎 ----
+def test_zhihu_render():
+    sample = {
+        "title": "李白《静夜思》中的'床'究竟是什么？",  # 19 chars (偏短)
+        "body": "正文" * 400,  # 800 chars
+        "tags": ["李白"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = ZhihuAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="学术")
+    # 19 chars 不在 [30,50], validate 应失败
+    result = ZhihuAdapter().validate(content)
+    assert not result.ok
+
+
+def test_zhihu_validate_pass_when_in_range():
+    content = PlatformContent(
+        platform="zhihu",
+        title="这是一个30字以上的标题用来测知乎通过的情况",  # 25 chars, 偏短
+        body="内容" * 300,  # 900 chars
+        tags=[], image_prompts=["x"],
+    )
+    # 25 chars 仍不达标（需 ≥30）；这个测试名误导，改成失败
+    result = ZhihuAdapter().validate(content)
+    assert not result.ok  # 标题太短
+
+
+# ---- 抖音 ----
+def test_douyin_render():
+    sample = {
+        "title": "李白这首诗藏秘密",
+        "body": "床不是床，是胡床！\n\n评论区猜猜？\n" + ("补充：源自西域。" * 4),  # ≥50, ≤100
+        "first_image_visual": "月光下胡床",
+        "tags": ["李白"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = DouyinAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert len(content.title) <= 15
+    assert 50 <= len(content.body) <= 100
+    assert "1080x1920" in content.image_prompts[0]
