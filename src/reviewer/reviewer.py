@@ -1,14 +1,14 @@
 """Kimi 预审器：对 5 平台内容跑 4 项并行预审，输出 JSON 报告。"""
-import json
 import datetime
-from dataclasses import dataclass, field, asdict
-from pathlib import Path
-from typing import Dict
+import json
 from concurrent.futures import ThreadPoolExecutor
-from src.reviewer.kimi_client import KimiClient
-from src.writer.platforms.base import PlatformContent
+from dataclasses import asdict, dataclass, field
+from typing import Dict, Optional
+
 from src.knowledge_base.models import Seed
+from src.reviewer.kimi_client import KimiClient
 from src.utils.config import data_dir, project_root
+from src.writer.platforms.base import PlatformContent
 
 
 def _load_prompt(name: str) -> str:
@@ -26,9 +26,10 @@ class PlatformReview:
 
     @property
     def all_pass(self) -> bool:
+        """所有 4 项检查都通过。缺失的 pass 字段视为不通过（fail-closed）。"""
         for field_name in ["sensitivity", "ai_flavor", "fact_check", "format_check"]:
             v = getattr(self, field_name, {})
-            if not v.get("pass", True):
+            if not v.get("pass", False):
                 return False
         return True
 
@@ -50,7 +51,7 @@ class ReviewReport:
 
 
 class Reviewer:
-    def __init__(self, kimi: KimiClient = None):
+    def __init__(self, kimi: Optional[KimiClient] = None):
         self.kimi = kimi or KimiClient()
         self.prompts = {
             "sensitivity": _load_prompt("sensitivity.txt"),
@@ -60,23 +61,26 @@ class Reviewer:
         }
 
     def _safe_check(self, name: str, content: str, **kwargs) -> dict:
-        """单次预审，失败时返回 pass=True 兜底。"""
+        """单次预审，失败时返回 pass=True 兜底（Kimi 不可用时降级）。"""
         try:
             template = self.prompts[name]
             if name == "format_check":
                 template = template.format(
-                    platform=kwargs.get("platform", "wechat"),
-                    title=kwargs.get("title", ""),
-                    body_length=kwargs.get("body_length", len(content)),
+                    platform=kwargs["platform"],
+                    title=kwargs["title"],
+                    body_length=kwargs["body_length"],
+                    content=content,
                 )
             elif name == "fact_check":
                 template = template.format(
-                    seed_info=kwargs.get("seed_info", ""),
+                    seed_info=kwargs["seed_info"],
                     content=content,
                 )
             else:
                 template = template.format(content=content)
             return self.kimi.check(prompt=template)
+        except KeyError as e:
+            return {"pass": True, "issues": [], "reason": f"未审：缺参数 {e}"}
         except Exception as e:
             return {"pass": True, "issues": [], "reason": f"未审：{e}"}
 
@@ -121,7 +125,7 @@ class Reviewer:
         self,
         contents: Dict[str, PlatformContent],
         seed: Seed,
-        date_str: str = None,
+        date_str: Optional[str] = None,
     ) -> ReviewReport:
         if date_str is None:
             date_str = datetime.date.today().isoformat()
