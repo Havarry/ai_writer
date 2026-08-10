@@ -1,17 +1,44 @@
-"""去 AI 味两步法：黑名单检测 + M3 上下文改写。"""
-from dataclasses import dataclass
-from typing import List, Optional
+"""去 AI 味两步法：黑名单检测 + M3 上下文改写（含 M3 失败兜底）。
+
+设计要点：
+- 模糊短语（带 "..." 的）用 regex 匹配前/后 token
+- M3 输出为空或仍含黑名单词时，自动降级到 `_simple_strip`
+- `polish_all` 原地修改传入的 `contents` dict，返回同一引用
+"""
+import re
+from dataclasses import dataclass, field
+from typing import List, Optional, Dict
 from src.minimax_client import MinimaxClient
 
 
+# 固定短语：精确匹配
 AI_FLAVOR_PHRASES = [
-    "值得注意的是", "综上所述", "首先...其次...最后", "作为AI",
-    "在当今社会", "随着...的发展", "总而言之", "从...角度来看",
+    "值得注意的是", "综上所述", "作为AI",
+    "在当今社会", "总而言之",
     "不难发现", "显而易见", "众所周知", "不言而喻",
     "让我们", "我们应", "应当认识到",
     "深刻领会", "重要意义", "积极作用", "深远影响",
     "不容忽视", "值得我们", "发扬光大",
 ]
+
+
+# 模糊短语：用前/后 token 做 regex 匹配
+# 例: "首先...其次...最后" → 必须同时含"首先"和"其次"和"最后"（顺序敏感）
+_FUZZY_PATTERNS = [
+    re.compile(r"首先.*?其次.*?最后"),  # 顺序敏感
+    re.compile(r"随着.*?的发展"),
+    re.compile(r"从.*?角度来看"),
+]
+
+
+def _check_fuzzy(text: str) -> List[str]:
+    """检查模糊模式，返回命中的模式描述。"""
+    hits = []
+    for pat in _FUZZY_PATTERNS:
+        m = pat.search(text)
+        if m:
+            hits.append(m.group(0))
+    return hits
 
 
 @dataclass
@@ -24,16 +51,14 @@ class PhraseDetection:
 class DeAIPolishResult:
     text: str
     removed_phrases: List[str]
-    used_fallback: bool  # True 表示 M3 改写失败，用删除兜底
+    used_fallback: bool  # True 表示用 _simple_strip 兜底
+    fuzzy_hits: List[str] = field(default_factory=list)  # 命中的模糊模式
 
 
 def detect_ai_phrases(text: str) -> List[PhraseDetection]:
-    """扫描文本，返回所有 AI 味短语的位置。"""
+    """扫描文本，返回所有 AI 味短语（含模糊模式）的位置。"""
     detections = []
     for phrase in AI_FLAVOR_PHRASES:
-        if "..." in phrase:
-            # 模糊匹配：略
-            continue
         start = 0
         while True:
             pos = text.find(phrase, start)
@@ -41,8 +66,25 @@ def detect_ai_phrases(text: str) -> List[PhraseDetection]:
                 break
             detections.append(PhraseDetection(phrase=phrase, position=pos))
             start = pos + 1
+    # 模糊模式也加入 detections（position = match.start()）
+    for pat in _FUZZY_PATTERNS:
+        for m in pat.finditer(text):
+            detections.append(PhraseDetection(phrase=m.group(0), position=m.start()))
     detections.sort(key=lambda d: d.position)
     return detections
+
+
+def _simple_strip(text: str) -> str:
+    """M3 不可用或输出未通过时的兜底：直接删 AI 短语和模糊模式。"""
+    out = text
+    for phrase in AI_FLAVOR_PHRASES:
+        out = out.replace(phrase, "")
+    for pat in _FUZZY_PATTERNS:
+        out = pat.sub("", out)
+    # 清理多余空白
+    out = re.sub(r"\s{2,}", " ", out)
+    out = re.sub(r"[,，。；;]\s*[,，。；;]", lambda m: m.group(0)[0], out)
+    return out.strip()
 
 
 POLISH_SYSTEM = """你是 10 年自媒体老编辑。
@@ -58,13 +100,12 @@ POLISH_SYSTEM = """你是 10 年自媒体老编辑。
 只返回改写后的纯文本，不要任何解释。"""
 
 
-def _simple_strip(text: str) -> str:
-    """M3 不可用时的兜底：直接删 AI 短语。"""
-    for phrase in AI_FLAVOR_PHRASES:
-        if "..." in phrase:
-            continue
-        text = text.replace(phrase, "")
-    return text.strip()
+def _client_or_skip():
+    """构造默认 MinimaxClient；缺 env var 时返回 None（调用方应跳过去 AI 味）。"""
+    import os
+    if not os.getenv("MINIMAX_API_KEY"):
+        return None
+    return MinimaxClient()
 
 
 def polish_text(
@@ -73,13 +114,28 @@ def polish_text(
     tone: str,
     client: Optional[MinimaxClient] = None,
 ) -> DeAIPolishResult:
-    """对单段文本去 AI 味。"""
+    """对单段文本去 AI 味。
+
+    - 无 AI 短语：直接返回原文本
+    - M3 调用失败 或 输出为空/仍含黑名单词：降级到 _simple_strip
+    - M3 成功改写：返回改写后文本
+    """
+    if not text:
+        return DeAIPolishResult(text=text, removed_phrases=[], used_fallback=False)
     detections = detect_ai_phrases(text)
     removed = [d.phrase for d in detections]
-    if not detections:
+    fuzzy = _check_fuzzy(text)
+    if not detections and not fuzzy:
         return DeAIPolishResult(text=text, removed_phrases=[], used_fallback=False)
 
-    c = client or MinimaxClient()
+    c = client or _client_or_skip()
+    if c is None:
+        # 没 env var 时直接用兜底（不抛异常）
+        return DeAIPolishResult(
+            text=_simple_strip(text), removed_phrases=removed,
+            used_fallback=True, fuzzy_hits=fuzzy,
+        )
+
     try:
         user = (
             f"平台：{platform}\n"
@@ -91,22 +147,36 @@ def polish_text(
             system=POLISH_SYSTEM, user=user,
             max_tokens=2048, temperature=0.6,
         )
-        new_text = result.text.strip()
+        new_text = (result.text or "").strip()
+        # 验证：M3 输出不能为空，且必须真正去除至少一个原短语或模糊模式
+        if not new_text:
+            return DeAIPolishResult(
+                text=_simple_strip(text), removed_phrases=removed,
+                used_fallback=True, fuzzy_hits=fuzzy,
+            )
+        # 检查新文本是否还含黑名单词
+        if detect_ai_phrases(new_text) or _check_fuzzy(new_text):
+            return DeAIPolishResult(
+                text=_simple_strip(text), removed_phrases=removed,
+                used_fallback=True, fuzzy_hits=fuzzy,
+            )
         return DeAIPolishResult(
             text=new_text, removed_phrases=removed, used_fallback=False,
+            fuzzy_hits=fuzzy,
         )
     except Exception:
         return DeAIPolishResult(
-            text=_simple_strip(text), removed_phrases=removed, used_fallback=True,
+            text=_simple_strip(text), removed_phrases=removed,
+            used_fallback=True, fuzzy_hits=fuzzy,
         )
 
 
-def polish_all(contents: dict) -> dict:
-    """对 5 平台生成的 contents dict {platform: PlatformContent} 全部去 AI 味。
+def polish_all(contents: Dict) -> Dict:
+    """对 5 平台生成的 contents dict 全部去 AI 味。
 
-    返回同样结构，body 字段被改写。
+    **原地修改**：直接改写 `content.body` 和 `content.meta["de_ai_polish"]`，
+    返回传入的同一 dict 引用（方便链式调用）。
     """
-    polished = {}
     for platform, content in contents.items():
         result = polish_text(
             text=content.body, platform=platform, tone=content.meta.get("tone", "学术"),
@@ -115,6 +185,6 @@ def polish_all(contents: dict) -> dict:
         content.meta["de_ai_polish"] = {
             "removed_phrases": result.removed_phrases,
             "used_fallback": result.used_fallback,
+            "fuzzy_hits": result.fuzzy_hits,
         }
-        polished[platform] = content
-    return polished
+    return contents
