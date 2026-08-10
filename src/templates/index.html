@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>AI Writer 仪表盘</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header>
+    <h1>📜 AI Writer - 古诗词冷知识</h1>
+    <div class="actions">
+      <button id="run-now">立即生成今日</button>
+      <span id="date"></span>
+    </div>
+  </header>
+
+  <nav>
+    <button class="tab active" data-tab="today">今日</button>
+    <button class="tab" data-tab="history">历史</button>
+    <button class="tab" data-tab="diagnostics">详情</button>
+  </nav>
+
+  <main>
+    <section id="today" class="tab-content active">
+      <div id="platforms" class="grid"></div>
+    </section>
+    <section id="history" class="tab-content">
+      <div id="history-list"></div>
+    </section>
+    <section id="diagnostics" class="tab-content">
+      <pre id="diagnostics-output">暂无</pre>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
