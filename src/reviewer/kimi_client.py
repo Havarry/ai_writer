@@ -1,8 +1,12 @@
-"""Kimi CLI subprocess 封装。"""
+"""Kimi CLI subprocess 封装。
+
+所有错误（超时、二进制不存在、非零退出、JSON 解析失败）都包装为 KimiError。
+Task 10 的 Reviewer 会在外层 Retry 装饰器里决定如何处理。
+"""
 import json
 import subprocess
 import shutil
-from typing import Optional
+from typing import Any, Optional
 
 
 class KimiError(Exception):
@@ -15,12 +19,12 @@ class KimiClient:
         self.binary_path = binary_path or shutil.which("kimi") or "kimi"
         self.timeout = timeout
 
-    def check(self, prompt_template: str, content: str) -> dict:
+    def check(self, prompt: str) -> dict[str, Any]:
         """调 kimi CLI 跑预审，返回解析后的 dict。
 
-        prompt_template 用 {content} 占位接收正文。
+        prompt 必须是已经 format 好的完整字符串（不在这里做占位符替换，
+        因为不同任务需要不同占位符——由调用方负责预渲染）。
         """
-        prompt = prompt_template.format(content=content)
         cmd = [
             self.binary_path,
             "--print",
