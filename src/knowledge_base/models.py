@@ -1,5 +1,5 @@
 """Seed 数据模型。"""
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, fields, asdict
 from typing import List, Optional
 import json
 from pathlib import Path
@@ -27,7 +27,10 @@ class Seed:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Seed":
-        return cls(**d)
+        # 过滤掉未知字段，避免旧 schema 的 seeds.json 加载失败
+        valid = {f.name for f in fields(cls)}
+        filtered = {k: v for k, v in d.items() if k in valid}
+        return cls(**filtered)
 
 
 def load_seeds(path: Path) -> List[Seed]:
