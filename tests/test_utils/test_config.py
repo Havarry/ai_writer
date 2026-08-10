@@ -1,5 +1,4 @@
 """测试 config 加载器。"""
-import os
 from pathlib import Path
 from src.utils.config import get, project_root, data_dir, output_dir
 
