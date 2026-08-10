@@ -1,0 +1,18 @@
+[
+  {
+    "id": "poem_0001",
+    "poem_title": "静夜思",
+    "poem_author": "李白",
+    "poem_dynasty": "唐",
+    "poem_content": "床前明月光，疑是地上霜。举头望明月，低头思故乡。",
+    "cold_fact_brief": "诗中'床'不是卧具，是胡床（坐具）",
+    "cold_fact_detail": "胡床由西域传入，类似今天的马扎。1982 年考古发现唐代胡床实物高度约 50cm，使用时垂足而坐。",
+    "source_urls": ["https://zh.wikipedia.org/wiki/静夜思"],
+    "verified": true,
+    "verification_date": "2026-08-10",
+    "tags": ["李白", "唐诗", "月", "思乡"],
+    "tone_options": ["学术", "脑洞"],
+    "suggested_visual": "月光下胡床，李白垂足而坐",
+    "created_at": "2026-08-10T00:00:00Z"
+  }
+]
