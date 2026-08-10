@@ -1,0 +1,13 @@
+.env
+config/.env
+data/articles.db
+data/seeds.json
+data/review_reports/
+data/incidents.log
+output/
+__pycache__/
+.venv/
+venv/
+*.pyc
+.pytest_cache/
+.DS_Store
