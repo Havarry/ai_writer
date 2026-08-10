@@ -1,17 +1,14 @@
 """测试仪表盘 API。"""
-import datetime
-
 from fastapi.testclient import TestClient
-
 from src.app import app
-from src.utils.config import output_dir
 
 client = TestClient(app)
 
 
-def test_root_returns_html_or_json():
+def test_root_returns_html():
     resp = client.get("/")
     assert resp.status_code == 200
+    assert "<html" in resp.text.lower()
 
 
 def test_health():
@@ -21,41 +18,85 @@ def test_health():
 
 
 def test_api_today_returns_structure(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.app.data_dir", lambda: tmp_path)
-    (tmp_path / "output").mkdir()
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    (tmp_path / "2026-08-10").mkdir()  # 显式创建
+    md = tmp_path / "2026-08-10" / "wechat.md"
+    md.write_text("# 测试\n内容", encoding="utf-8")
     resp = client.get("/api/today")
     assert resp.status_code == 200
     data = resp.json()
     assert "date" in data
     assert "platforms" in data
+    assert data["platforms"]["wechat"]["status"] == "ready"
+    assert data["platforms"]["xiaohongshu"]["status"] == "not_generated"
 
 
-def test_api_run_now_endpoint_exists():
+def test_api_today_does_not_create_dirs(monkeypatch, tmp_path):
+    """GET /api/today 不应创建 output 目录。"""
+    import os
+    clean = tmp_path / "clean"
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", clean)
+    assert not clean.exists()
+    client.get("/api/today")
+    assert not clean.exists()  # GET 没有副作用
+
+
+def test_api_run_now_returns_503():
     resp = client.post("/api/run-now")
-    assert resp.status_code in (200, 202, 503)
+    assert resp.status_code == 503
 
 
-def test_api_history_returns_list():
+def test_api_history_returns_iso_date_list(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    (tmp_path / "2026-08-10").mkdir()
+    (tmp_path / "2026-08-09").mkdir()
+    (tmp_path / "images").mkdir()  # 应该被过滤
+    (tmp_path / "not-a-date").mkdir()  # 应该被过滤
     resp = client.get("/api/history")
     assert resp.status_code == 200
-    items = resp.json()
-    assert isinstance(items, list)
-    # 只返回 ISO 日期目录，不含 output/images 之类
-    for item in items:
-        datetime.date.fromisoformat(item["date"])
+    dates = [d["date"] for d in resp.json()]
+    assert "2026-08-10" in dates
+    assert "2026-08-09" in dates
+    assert "images" not in dates
+    assert "not-a-date" not in dates
 
 
-def test_api_file_rejects_path_outside_output():
+def test_api_file_blocks_path_traversal(monkeypatch, tmp_path):
+    """非 .md 后缀应被 403。"""
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
     resp = client.get("/api/file", params={"path": "/etc/passwd"})
     assert resp.status_code == 403
 
 
-def test_api_file_reads_markdown_in_output():
-    md = output_dir() / "wechat.md"
-    md.write_text("hello 内容", encoding="utf-8")
-    try:
-        resp = client.get("/api/file", params={"path": str(md)})
-        assert resp.status_code == 200
-        assert resp.text == "hello 内容"
-    finally:
-        md.unlink()
+def test_api_file_blocks_path_outside_output(monkeypatch, tmp_path):
+    """OUTPUT_ROOT 外的 .md 应被 403。"""
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    outside = tmp_path.parent / "evil.md"
+    outside.write_text("evil", encoding="utf-8")
+    resp = client.get("/api/file", params={"path": str(outside)})
+    assert resp.status_code == 403
+
+
+def test_api_file_reads_markdown_in_output(monkeypatch, tmp_path):
+    """OUTPUT_ROOT 内的 .md 应可读。"""
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    day = tmp_path / "2026-08-10"
+    day.mkdir()
+    md = day / "wechat.md"
+    md.write_text("# 内容", encoding="utf-8")
+    resp = client.get("/api/file", params={"path": str(md)})
+    assert resp.status_code == 200
+    assert resp.text == "# 内容"
+
+
+def test_api_today_handles_corrupted_review_json(monkeypatch, tmp_path):
+    """data/review_reports/<today>.json 损坏时，/api/today 不崩。"""
+    from src.utils.config import data_dir
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    reports = data_dir() / "review_reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    today_file = reports / f"{__import__('datetime').date.today().isoformat()}.json"
+    today_file.write_text("not json {{{", encoding="utf-8")
+    resp = client.get("/api/today")
+    assert resp.status_code == 200
+    assert resp.json()["review"] == {}

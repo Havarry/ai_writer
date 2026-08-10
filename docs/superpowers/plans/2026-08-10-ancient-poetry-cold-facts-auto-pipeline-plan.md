@@ -100,8 +100,9 @@ DAILY_RUN_HOUR=8
 DAILY_RUN_MINUTE=0
 
 # Dashboard
+# Note: default port is 5055 because macOS AirPlay Receiver occupies 5000
 DASHBOARD_HOST=127.0.0.1
-DASHBOARD_PORT=5000
+DASHBOARD_PORT=5055
 ```
 
 - [ ] **Step 4: 写 src/utils/config.py（配置加载器）**
@@ -172,7 +173,7 @@ if __name__ == "__main__":
     uvicorn.run(
         "src.app:app",
         host=get("DASHBOARD_HOST", "127.0.0.1"),
-        port=int(get("DASHBOARD_PORT", "5000")),
+        port=int(get("DASHBOARD_PORT", "5055")),
         reload=False,
     )
 ```
@@ -2897,6 +2898,8 @@ git commit -m "feat: image generator with MiniMax API and fallback"
 - Create: `src/static/styles.css`
 - Create: `tests/test_app.py`
 
+> **Default port 5055** — macOS AirPlay Receiver occupies 5000.
+
 - [ ] **Step 1: 写测试 tests/test_app.py**
 
 写入 `/Users/wz/Documents/iFun/github/ai_writer/tests/test_app.py`：
@@ -3033,7 +3036,7 @@ if __name__ == "__main__":
     uvicorn.run(
         "src.app:app",
         host=get("DASHBOARD_HOST", "127.0.0.1"),
-        port=int(get("DASHBOARD_PORT", "5000")),
+        port=int(get("DASHBOARD_PORT", "5055")),
         reload=False,
     )
 ```
@@ -3490,7 +3493,7 @@ if __name__ == "__main__":
     uvicorn.run(
         app,
         host=get("DASHBOARD_HOST", "127.0.0.1"),
-        port=int(get("DASHBOARD_PORT", "5000")),
+        port=int(get("DASHBOARD_PORT", "5055")),
     )
 ```
 
