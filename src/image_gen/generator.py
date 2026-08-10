@@ -1,15 +1,17 @@
-"""MiniMax 图片生成器。"""
-import requests
+"""MiniMax 图片生成器。
+
+`generate_with_fallback` 是 pipeline 的主要入口：API 任何失败（限流、超时、
+4xx/5xx、空 data、缺 url、非 JSON 响应）都降级到占位空文件，不让 pipeline 中断。
+"""
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+import requests
 from src.utils.config import get, project_root
 
 
-DEFAULT_FALLBACK_STYLE = (
-    "古风水墨画，留白多，淡雅，"
-    "适合文化类内容，无具体人物"
-)
+class ImageGenError(ValueError):
+    """图片生成 API 返回内容无法解析（区别于限流/网络错误）。"""
 
 
 def _save_to_disk(url: str, path: Path) -> Path:
@@ -43,7 +45,6 @@ class ImageGenerator:
 
     def _call_api(self, prompt: str, size: str) -> dict:
         """调 MiniMax 图片生成 API。"""
-        # 实际 URL 与 payload 需根据 MiniMax 文档调整
         url = f"{self.base_url}/image_generation"
         resp = requests.post(
             url,
@@ -61,12 +62,28 @@ class ImageGenerator:
         resp.raise_for_status()
         return resp.json()
 
+    @staticmethod
+    def _extract_url(data: dict) -> str:
+        """从 API 响应里抽 url。失败抛 ImageGenError。"""
+        items = data.get("data")
+        if not isinstance(items, list) or not items:
+            raise ImageGenError(f"API response missing 'data' list: {data!r}")
+        first = items[0]
+        if not isinstance(first, dict):
+            raise ImageGenError(f"API response data[0] not a dict: {first!r}")
+        url = first.get("url")
+        if not isinstance(url, str) or not url:
+            raise ImageGenError(f"API response data[0] missing 'url': {first!r}")
+        return url
+
     def generate(
         self, prompt: str, filename: str, size: str = "1024x1024"
     ) -> ImageResult:
-        path = self.output_dir / filename
+        # 防 path traversal：只取 basename
+        safe_name = Path(filename).name
+        path = self.output_dir / safe_name
         data = self._call_api(prompt, size)
-        url = data["data"][0]["url"]
+        url = self._extract_url(data)
         _save_to_disk(url, path)
         return ImageResult(path=path, url=url, used_fallback=False)
 
@@ -75,9 +92,16 @@ class ImageGenerator:
     ) -> ImageResult:
         try:
             return self.generate(prompt, filename, size)
-        except Exception:
-            path = self.output_dir / filename
-            path.write_bytes(b"")  # 占位
+        except (
+            requests.RequestException,
+            ImageGenError,
+            KeyError,
+            IndexError,
+            ValueError,
+        ) as e:
+            safe_name = Path(filename).name
+            path = self.output_dir / safe_name
+            path.write_bytes(b"")
             return ImageResult(
                 path=path, url="", used_fallback=True,
             )
