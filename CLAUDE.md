@@ -122,6 +122,7 @@ python run.py  # 启动 FastAPI + 调度器
 | **search 接管 today_hot** | `src/knowledge_base/curator.py` 的 `_get_today_hot_via_search()` 通过 mmx search query 拿 top-3 热点；任何失败回退硬编码 `"无"` |
 | **vision 软告警（opt-in）** | `ENABLE_VISION_CHECK=1` 时 image gen 后调 vision describe；不匹配仅写 incident + image_meta，不阻塞 pipeline |
 | **xiaohongshu/douyin with_audio** | adapter 加 `with_audio=True` 构造选项；生成 MP3 写入 `output/<date>/images/<platform>_audio.mp3`，markdown 末尾追加音频链接 |
+| **polish_all_batched：5 M3 调用 → 1** | batch 失败时静默回退 per-platform polish_all；meta['de_ai_polish'] 在 batched 路径仍写入（用于 telemetry parity） |
 
 ## ⚠️ 已知限制
 
@@ -132,6 +133,8 @@ python run.py  # 启动 FastAPI + 调度器
 | MiniMax image API 响应可能 timeout | 失败时写 SVG placeholder（含错误信息）+ markdown 末尾追加 ## ⚠️ 配图生成报告 |
 | M3 输出 fence 截断导致 reason 字段只 80 字符 | 实际 issues 在 `data/review_reports/<date>.json` 完整保存 |
 | MiniMax-M2.7-highspeed 临时不可用 | Claude Code 框架层的 classifier 偶发卡，需用户在自己终端跑 |
+| **vision M3-judge 每次 image gen +1 M3 调用** | `ENABLE_VISION_CHECK=1` 时 13 张图 → 13 次 M3 调用（约 1-2s/次 + 配额消耗）；默认关闭避免日常开销 |
+| **并发 image gen + retry 最差情况** | 4 workers × max_retries=2 = 最多 12 次 mmx 调用；网络抖动时仍优于串行但需关注配额 |
 
 ## 🐛 排错
 
