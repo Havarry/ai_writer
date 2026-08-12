@@ -11,3 +11,5 @@ venv/
 *.pyc
 .pytest_cache/
 .DS_Store
+data/image_cache/
+data/incidents/
