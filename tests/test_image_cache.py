@@ -57,9 +57,9 @@ def test_cache_enabled_returns_cached_no_mmx(tmp_path, monkeypatch):
     monkeypatch.setenv("MINIMAX_IMAGE_CACHE", "1")
     monkeypatch.setenv("MINIMAX_API_KEY", "test")
 
-    gen = ImageGenerator(output_dir=tmp_path)
-    # Pre-populate cache under the generator's cache_dir (which defaults to project_root/data/image_cache)
-    cache_dir = Path("/Users/wz/Documents/iFun/github/ai_writer/data/image_cache")
+    cache_dir = tmp_path / "cache"
+    gen = ImageGenerator(output_dir=tmp_path, cache_dir=cache_dir)
+    # Pre-populate cache under the generator's injected cache_dir
     cache_file = _setup_cached_file(cache_dir, "cached prompt", "1:1", b"CACHED_JPG")
 
     try:
@@ -76,12 +76,13 @@ def test_cache_writes_on_success(tmp_path, monkeypatch):
     monkeypatch.setenv("MINIMAX_IMAGE_CACHE", "1")
     monkeypatch.setenv("MINIMAX_API_KEY", "test")
 
-    gen = ImageGenerator(output_dir=tmp_path)
+    cache_dir = tmp_path / "cache"
+    gen = ImageGenerator(output_dir=tmp_path, cache_dir=cache_dir)
     with patch("src.minimax_cli.runner.subprocess.run", side_effect=_fake_mmx_writer(b"GENERATED_JPG")):
         gen.generate("cache me", "test.jpg", aspect_ratio="1:1")
 
     key = hashlib.sha256(b"cache me1:1").hexdigest()[:16]
-    cache_file = Path("/Users/wz/Documents/iFun/github/ai_writer/data/image_cache") / f"{key}.jpg"
+    cache_file = cache_dir / f"{key}.jpg"
     try:
         assert cache_file.exists()
         assert cache_file.read_bytes() == b"GENERATED_JPG"
@@ -94,12 +95,12 @@ def test_cache_different_aspect_ratio_different_key(tmp_path, monkeypatch):
     monkeypatch.setenv("MINIMAX_IMAGE_CACHE", "1")
     monkeypatch.setenv("MINIMAX_API_KEY", "test")
 
-    gen = ImageGenerator(output_dir=tmp_path)
+    cache_dir = tmp_path / "cache"
+    gen = ImageGenerator(output_dir=tmp_path, cache_dir=cache_dir)
     with patch("src.minimax_cli.runner.subprocess.run", side_effect=_fake_mmx_writer()):
         gen.generate("same", "a.jpg", aspect_ratio="1:1")
         gen.generate("same", "b.jpg", aspect_ratio="16:9")
 
-    cache_dir = Path("/Users/wz/Documents/iFun/github/ai_writer/data/image_cache")
     key_1_1 = hashlib.sha256(b"same1:1").hexdigest()[:16]
     key_16_9 = hashlib.sha256(b"same16:9").hexdigest()[:16]
     try:
