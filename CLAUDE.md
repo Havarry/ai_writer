@@ -108,13 +108,17 @@ python run.py  # 启动 FastAPI + 调度器
 | **MiniMax image base64 模式** | 避免 OSS URL 过期问题；端点是 `POST {base_url}/image_generation`（base_url 默认含 /v1） |
 | **30s 单请求 timeout** | openai SDK 默认 10 分钟，MiniMax 偶发 hang 不会自然恢复 |
 | **180s Kimi CLI timeout** | fact_check + format_check 4 项 prompt 长，60s 不够 |
-| **Kimi → M3 fallback** | Kimi 额度耗尽时自动切 MiniMax M3（_is_kimi_quota_error 关键字检测） |
+| **Kimi 不再做 M3 兜底** | mmx CLI Token Plan 不再有 quota fallback 语义；Kimi 失败仅跳过单次预审检查 |
 | **每步 try/except** | 任何平台失败不影响其他；status 字段记录每平台：ready/review_failed/markdown_failed/partial |
 | **SVG placeholder** 失败时 | 避免 0 字节陷阱；明确显示"[图片未生成]" + 错误信息 |
 | **Port 5055** | macOS AirPlay Receiver 占用 5000 |
 | **Pipeline 步骤顺序** | curator → adapters → polish → review → images → markdown（让 meta.image_status 写入后再写 md） |
 | **图片提示词由 M3 生成** | adapter 硬编码模板导致千图一面；现各平台 JSON 输出 `image_prompts`（xhs 用 `image_cards[].visual`），缺失时走 `_guofeng_fallback` 兜底 |
 | **提示词禁写像素尺寸/比喻词** | image-01 实测：尺寸由 aspect_ratio 参数决定；「瘦骨嶙峋」会被画成骨架，「孤城剪影」会被画成现代天际线 |
+| **mmx CLI 作为唯一 M3 调用入口** | `src/minimax_cli/` subprocess wrapper；`MinimaxClient` / `ImageGenerator` 保留为 thin wrapper；CLI 不可用不静默 fallback，平台直接 `markdown_failed` |
+| **凭据双路径** | `config/.env` (env var, gitignored) + `~/.mmx/config.json` (CLI 本地, 必须 chmod 600)；subprocess 不主动注入 env，由 mmx CLI 自己解析 |
+| **异常分层 + action_required** | `MmxError` 5 子类（NotInstalled/Timeout/Auth/Parse/Unexpected）；`MmXAuthError` / `MmXNotInstalledError` 写 `action_required` 进 incidents.log 给仪表盘 diagnostics tab |
+| **SKILL 项目本地化** | `npx skills add MiniMax-AI/cli -y`（去掉 `-g`），装到 `.claude/skills/MiniMax-AI/cli/`；未审计即接受行为偏移，rollback: `rm -rf .claude/skills/MiniMax-AI` |
 
 ## ⚠️ 已知限制
 

@@ -4,7 +4,7 @@
   1. curator 选主题（基于 verified seeds + 60 天 dedup + 可选热点）
   2. 5 平台适配器并行生成（公众号/小红书/头条/知乎/抖音）
   3. 去 AI 味（黑名单正则 + M3 改写 + 失败降级）
-  4. Kimi CLI 预审（额度耗尽自动切 M3 fallback）
+  4. Kimi CLI 预审（失败仅跳过单次检查，无 M3 兜底）
   5. 13 张图生成（MiniMax image-01 base64 模式，按平台 aspect_ratio）
   6. SQLite 记录（articles.db, status=ready/review_failed/markdown_failed/partial）
   7. 写出 output/<date>/{5 个 .md} + images/{13 张}
