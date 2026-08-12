@@ -43,8 +43,12 @@ class Curator:
             seeds_path = data_dir() / "seeds.json"
         return load_seeds(seeds_path)
 
-    def pick_seed(self, rng: Optional[random.Random] = None) -> Optional[Seed]:
-        """选 1 个主题。rng 参数用于测试注入确定性。"""
+    def pick_seed(
+        self,
+        rng: Optional[random.Random] = None,
+        today_hot: str = "",
+    ) -> Optional[Seed]:
+        """选 1 个主题。rng 参数用于测试注入确定性。today_hot 来自 mmx search。"""
         candidates = [s for s in self.seeds if s.verified]
         candidates = [s for s in candidates if s.id not in self.recent_used_ids]
         if not candidates:

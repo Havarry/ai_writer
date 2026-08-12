@@ -131,6 +131,7 @@ def run_pipeline(
     dry_run: bool = False,
     seed_id: Optional[str] = None,
     allow_repeat_seed: bool = False,
+    with_audio: bool = False,
 ) -> dict:
     """跑一次完整 pipeline。每步 try/except 包裹，失败 log + 降级/返回错误 dict。
 
@@ -142,6 +143,7 @@ def run_pipeline(
         dry_run: 用 fixture seed + mock adapter（不调 API）
         seed_id: 强制使用指定 seed（不 curator 选）
         allow_repeat_seed: 允许 curator 选择最近 60 天内已用过的 seed
+        with_audio: 给 xiaohongshu/douyin 生成 MP3 音频伴随（mmx speech synthesize）
     """
     if date_str is None:
         date_str = datetime.date.today().isoformat()
@@ -158,7 +160,8 @@ def run_pipeline(
     # 2. 知识库（已自带降级）
     seeds = _ensure_seeds()
 
-    # 3. 策展（或强制指定 seed）
+    # 3. 策展（或强制指定 seed）+ search 取今日热点
+    today_hot = ""
     try:
         if seed_id:
             seed = next((s for s in seeds if s.id == seed_id), None)
@@ -167,7 +170,9 @@ def run_pipeline(
         else:
             recent = set() if allow_repeat_seed else Curator.load_recent_used_ids(days=60)
             curator = Curator(seeds=seeds, recent_used_ids=recent)
-            seed = curator.pick_seed()
+            # mmx search query 拿今日热点；失败自动回退硬编码 "无"
+            today_hot = Curator._get_today_hot_via_search()
+            seed = curator.pick_seed(today_hot=today_hot)
     except Exception as e:
         log_incident("curator", f"{type(e).__name__}: {e}", final_state="failed")
         return {"date": date_str, "error": f"curator failed: {e}"}
@@ -205,8 +210,11 @@ def run_pipeline(
     contents: Dict[str, PlatformContent] = {}
     for p in platforms:
         try:
-            adapter = ADAPTERS[p]()
-            contents[p] = adapter.render(seed, tone=adapter.default_tone, today_hot="")
+            adapter_kwargs = {}
+            if with_audio and p in ("xiaohongshu", "douyin"):
+                adapter_kwargs["with_audio"] = True
+            adapter = ADAPTERS[p](**adapter_kwargs)
+            contents[p] = adapter.render(seed, tone=adapter.default_tone, today_hot=today_hot)
             adapters[p] = adapter
         except Exception as e:
             log_incident(f"platform_{p}", str(e), final_state="failed", exc=e)
