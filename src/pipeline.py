@@ -48,6 +48,42 @@ def _vision_heuristic_match(prompt: str, description: str) -> bool:
     return True
 
 
+def quota_preflight(threshold_pct: int = None) -> tuple:
+    """Run mmx quota before pipeline; warn if remaining below threshold.
+
+    Returns (ok, remaining_pct). On any error returns (True, 100) — never blocks.
+    """
+    from src.minimax_cli.runner import _default_runner, classify_proc
+    if threshold_pct is None:
+        try:
+            threshold_pct = int(os.environ.get("MINIMAX_QUOTA_THRESHOLD_PCT", "20"))
+        except ValueError:
+            threshold_pct = 20
+    try:
+        cmd = ["mmx", "quota"]
+        proc = _default_runner(cmd, timeout=30)
+        classify_proc(proc, cmd=cmd)
+        raw = proc.stdout or ""
+        # Try JSON first (modern mmx CLI), then regex (legacy text panel)
+        data = {}
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            from src.minimax_cli.quota import parse_quota
+            data = parse_quota(raw)
+        pct = data.get("generic_remaining_pct", 100)
+        ok = pct >= threshold_pct
+        if not ok:
+            log_incident(
+                "quota_preflight",
+                f"quota remaining {pct}% below threshold {threshold_pct}%",
+                final_state="warning",
+            )
+        return (ok, pct)
+    except Exception:
+        return (True, 100)
+
+
 def _init_db() -> None:
     db_path = data_dir() / "articles.db"
     with sqlite3.connect(str(db_path)) as conn:
@@ -240,6 +276,11 @@ def run_pipeline(
         platforms = list(ADAPTERS.keys())
     if use_image_cache:
         os.environ["MINIMAX_IMAGE_CACHE"] = "1"
+
+    # 0. Quota preflight (soft warn, never blocks)
+    quota_ok, quota_pct = quota_preflight()
+    if not quota_ok:
+        print(f"  [warn] mmx quota remaining {quota_pct}%, may fail mid-run")
 
     # 1. DB 初始化（失败就让 pipeline 退）
     try:
