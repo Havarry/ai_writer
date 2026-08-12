@@ -18,7 +18,7 @@ from src.knowledge_base.sampler import SeedSampler
 from src.reviewer.reviewer import Reviewer
 from src.utils.config import data_dir, output_dir
 from src.utils.incident_log import log_incident
-from src.writer.de_ai_polish import polish_all
+from src.writer.de_ai_polish import polish_all_batched
 from src.writer.platforms.base import PlatformContent
 from src.writer.platforms.douyin import DouyinAdapter
 from src.writer.platforms.toutiao import ToutiaoAdapter
@@ -35,17 +35,33 @@ ADAPTERS = {
 }
 
 
-def _vision_heuristic_match(prompt: str, description: str) -> bool:
-    """Heuristic: do prompt and vision description match?
+def _vision_judge_match(prompt: str, description: str) -> bool:
+    """Use M3 to judge whether image description matches prompt.
 
-    Returns False (mismatch) if description mentions color words that prompt doesn't.
-    Returns True when description has no color words (or all colors also appear in prompt).
+    Returns True on match, False on mismatch. On any error returns True
+    (default to match — never block pipeline on judge failures).
     """
-    color_words = ["白色", "黑色", "红色", "蓝色", "绿色", "黄色", "灰色", "紫色"]
-    for color in color_words:
-        if color in description and color not in prompt:
+    if not description:
+        return True
+    try:
+        from src.minimax_client import MinimaxClient
+        client = MinimaxClient()
+        resp = client.complete(
+            system="你是图像内容审核员，严格判断 vision 描述是否与 prompt 匹配。",
+            user=(
+                f"image prompt: {prompt}\n"
+                f"vision description: {description}\n\n"
+                "Reply with exactly 'yes' or 'no'."
+            ),
+            max_tokens=10,
+            temperature=0.1,
+        )
+        text = resp.text.strip().lower()
+        if text.startswith("no"):
             return False
-    return True
+        return True
+    except Exception:
+        return True
 
 
 def quota_preflight(threshold_pct: int = None) -> tuple:
@@ -167,7 +183,7 @@ def _generate_all_images(contents, out_dir, max_workers: int = 4):
             if not result.used_fallback and vision_enabled:
                 description = gen.describe_image(result.path, prompt)
                 if description:
-                    if _vision_heuristic_match(prompt, description):
+                    if _vision_judge_match(prompt, description):
                         meta["vision_check"] = "match"
                     else:
                         meta["vision_check"] = "mismatch"
@@ -354,7 +370,7 @@ def run_pipeline(
 
     # 6. 去 AI 味（原地改写 content.body）
     try:
-        contents = polish_all(contents)
+        contents = polish_all_batched(contents)
     except Exception as e:
         log_incident("polish", f"{type(e).__name__}: {e}", final_state="failed")
 

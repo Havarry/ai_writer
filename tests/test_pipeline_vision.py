@@ -57,20 +57,3 @@ def test_describe_image_handles_missing_file(tmp_path):
     gen = ImageGenerator(output_dir=tmp_path)
     result = gen.describe_image(tmp_path / "nonexistent.jpg", prompt="x")
     assert result == ""
-
-
-# ---- heuristic mismatch detection ----
-
-def test_vision_heuristic_detects_color_mismatch():
-    from src.pipeline import _vision_heuristic_match
-    assert _vision_heuristic_match(prompt="苹果", description="白色背景的苹果") is False
-
-
-def test_vision_heuristic_passes_when_colors_align():
-    from src.pipeline import _vision_heuristic_match
-    assert _vision_heuristic_match(prompt="红色的苹果", description="红色的苹果") is True
-
-
-def test_vision_heuristic_short_description_passes():
-    from src.pipeline import _vision_heuristic_match
-    assert _vision_heuristic_match(prompt="anything", description="苹果") is True
