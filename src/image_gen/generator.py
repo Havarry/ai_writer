@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 from src.minimax_cli.runner import _default_runner, classify_proc
+from src.minimax_cli.vision import _parse_vision_response
 from src.utils.config import project_root
 
 
@@ -101,3 +102,24 @@ class ImageGenerator:
             )
             path.write_text(placeholder, encoding="utf-8")
             return ImageResult(path=path, url="", used_fallback=True)
+
+    def describe_image(self, image_path, prompt: str, timeout: int = 30) -> str:
+        """Call mmx vision describe on a generated image; return description string or '' on failure.
+
+        Always best-effort: returns empty string on any error (missing file / MmXError / parse).
+        """
+        if not Path(image_path).exists():
+            return ""
+        try:
+            cmd = [
+                "mmx", "vision", "describe",
+                "--image", str(image_path),
+                "--prompt", f"用中文描述这张图。原 prompt: {prompt}",
+                "--output", "json",
+            ]
+            proc = self.runner(cmd, timeout=timeout)
+            classify_proc(proc, cmd=cmd)
+            result = _parse_vision_response(proc)
+            return result.description
+        except Exception:
+            return ""

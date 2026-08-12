@@ -5,6 +5,7 @@
 """
 import datetime
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -32,6 +33,19 @@ ADAPTERS = {
     "zhihu": ZhihuAdapter,
     "douyin": DouyinAdapter,
 }
+
+
+def _vision_heuristic_match(prompt: str, description: str) -> bool:
+    """Heuristic: do prompt and vision description match?
+
+    Returns False (mismatch) if description mentions color words that prompt doesn't.
+    Returns True when description has no color words (or all colors also appear in prompt).
+    """
+    color_words = ["白色", "黑色", "红色", "蓝色", "绿色", "黄色", "灰色", "紫色"]
+    for color in color_words:
+        if color in description and color not in prompt:
+            return False
+    return True
 
 
 def _init_db() -> None:
@@ -247,10 +261,28 @@ def run_pipeline(
                         filename=filename,
                         aspect_ratio=aspect,
                     )
-                    return filename, {
+                    meta = {
                         "generated": not result.used_fallback,
                         "prompt": prompt,
                     }
+                    # NEW: vision soft-warn (opt-in)
+                    if (
+                        not result.used_fallback
+                        and os.environ.get("ENABLE_VISION_CHECK", "0") == "1"
+                    ):
+                        description = gen.describe_image(result.path, prompt)
+                        if description:
+                            if _vision_heuristic_match(prompt, description):
+                                meta["vision_check"] = "match"
+                            else:
+                                meta["vision_check"] = "mismatch"
+                                log_incident(
+                                    "vision_check",
+                                    f"image {filename}: prompt='{prompt[:60]}' vs vision='{description[:80]}'",
+                                    final_state="warning",
+                                )
+                            meta["vision_description"] = description
+                    return filename, meta
                 except Exception as e:
                     log_incident(f"image_{p}_{i+1}", str(e), final_state="failed")
                     return filename, {"generated": False, "prompt": prompt}
