@@ -53,6 +53,42 @@ def _load_prompts(path) -> dict:
         raise ValueError(f"Invalid YAML in prompt template {path}: {e}") from e
 
 
+# ---- 图片提示词：现代国风兜底 + M3 输出解析 ----
+
+GUOFENG_FALLBACK_STYLE = (
+    "；三分法构图，大面积留白；赭石、石青、暖金为主，低饱和；"
+    "绢本设色质感，宣纸纹理；柔和侧光；"
+    "画面无文字、无落款印章、无水印、无现代元素、无人物面部特写、无高饱和艳色"
+)
+
+
+def _guofeng_fallback(visual: str) -> str:
+    """由画面主体生成完整的现代国风兜底提示词（不含像素尺寸，带全部负面约束）。"""
+    return f"现代国风插画，工笔画线条与扁平色块融合：{visual}{GUOFENG_FALLBACK_STYLE}"
+
+
+def _resolve_image_prompts(data: dict, count: int, fallbacks: List[str]) -> List[str]:
+    """优先采用 M3 返回的 image_prompts；缺失/空串/数量不足时用 fallbacks 循环补齐。
+
+    - str 归一化为 [str]
+    - 去首尾空白、丢弃空串
+    - 超出 count 截断
+    """
+    raw = data.get("image_prompts")
+    if isinstance(raw, str):
+        raw = [raw]
+    prompts = [
+        p.strip() for p in (raw or [])
+        if isinstance(p, str) and p.strip()
+    ]
+    prompts = prompts[:count]
+    i = 0
+    while len(prompts) < count and fallbacks:
+        prompts.append(fallbacks[i % len(fallbacks)])
+        i += 1
+    return prompts
+
+
 _FENCE_OPEN_RE = re.compile(
     r"```(?:json|JSON|jsonc|JSON5)?\s*",
     re.IGNORECASE,
