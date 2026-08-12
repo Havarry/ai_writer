@@ -21,9 +21,15 @@ class XiaohongshuAdapter(BasePlatformAdapter):
     BODY_MIN = 200
     BODY_MAX = 500
 
-    def __init__(self, client: Optional[MinimaxClient] = None, prompts: dict = None):
+    def __init__(
+        self,
+        client: Optional[MinimaxClient] = None,
+        prompts: dict = None,
+        with_audio: bool = False,
+    ):
         super().__init__(client=client or MinimaxClient())
         self.prompts = prompts if prompts is not None else _load_prompts(PROMPT_PATH)
+        self.with_audio = with_audio
 
     def render(self, seed: Seed, tone: str, today_hot: str = "") -> PlatformContent:
         user = self.prompts["user_template"].format(
@@ -51,13 +57,24 @@ class XiaohongshuAdapter(BasePlatformAdapter):
         fallback = _guofeng_fallback(seed.suggested_visual or seed.cold_fact_brief)
         while len(image_prompts) < 9:
             image_prompts.append(fallback)
+        audio_path = None
+        if self.with_audio and data.get("body"):
+            try:
+                from src.audio_gen.tts import TTSGenerator
+                tts = TTSGenerator()
+                audio_filename = f"{self.platform}_audio.mp3"
+                speech_result = tts.synthesize(data["body"], audio_filename)
+                audio_path = speech_result.saved_path
+            except Exception as e:
+                from src.utils.incident_log import log_incident
+                log_incident("speech", f"{type(e).__name__}: {e}", final_state="failed", exc=e)
         return PlatformContent(
             platform=self.platform,
             title=data["title"],
             body=data["body"],
             tags=data.get("tags", []),
             image_prompts=image_prompts[:9],
-            meta={**self._build_meta(seed, tone), "image_cards": cards},
+            meta={**self._build_meta(seed, tone), "image_cards": cards, "audio_path": audio_path},
         )
 
     def validate(self, content: PlatformContent) -> ValidationResult:
@@ -75,6 +92,9 @@ class XiaohongshuAdapter(BasePlatformAdapter):
         images_md = "\n".join(
             f"![图{i+1}]({p})" for i, p in enumerate(content.image_prompts)
         )
+        audio_section = ""
+        if content.meta.get("audio_path"):
+            audio_section = f"\n\n**音频**：[{content.meta['audio_path']}]({content.meta['audio_path']})\n"
         return f"""# {content.title}
 
 {content.body}
@@ -86,4 +106,4 @@ class XiaohongshuAdapter(BasePlatformAdapter):
 **9 张图脚本**：
 
 {images_md}
-"""
+""" + audio_section
