@@ -119,6 +119,9 @@ python run.py  # 启动 FastAPI + 调度器
 | **凭据双路径** | `config/.env` (env var, gitignored) + `~/.mmx/config.json` (CLI 本地, 必须 chmod 600)；subprocess 不主动注入 env，由 mmx CLI 自己解析 |
 | **异常分层 + action_required** | `MmxError` 5 子类（NotInstalled/Timeout/Auth/Parse/Unexpected）；`MmXAuthError` / `MmXNotInstalledError` 写 `action_required` 进 incidents.log 给仪表盘 diagnostics tab |
 | **SKILL 项目本地化** | `npx skills add MiniMax-AI/cli -y`（去掉 `-g`），装到 `.claude/skills/MiniMax-AI/cli/`；未审计即接受行为偏移，rollback: `rm -rf .claude/skills/MiniMax-AI` |
+| **search 接管 today_hot** | `src/knowledge_base/curator.py` 的 `_get_today_hot_via_search()` 通过 mmx search query 拿 top-3 热点；任何失败回退硬编码 `"无"` |
+| **vision 软告警（opt-in）** | `ENABLE_VISION_CHECK=1` 时 image gen 后调 vision describe；不匹配仅写 incident + image_meta，不阻塞 pipeline |
+| **xiaohongshu/douyin with_audio** | adapter 加 `with_audio=True` 构造选项；生成 MP3 写入 `output/<date>/images/<platform>_audio.mp3`，markdown 末尾追加音频链接 |
 
 ## ⚠️ 已知限制
 
