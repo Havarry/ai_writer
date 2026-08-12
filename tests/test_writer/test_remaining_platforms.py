@@ -105,6 +105,44 @@ def test_xiaohongshu_missing_cards_filled_with_guofeng():
         assert "无现代元素" in p
 
 
+def test_xiaohongshu_handles_null_image_cards():
+    """image_cards=null 时，adapter 必须兜底到 9 张国风插画，不得 TypeError。"""
+    sample = {
+        "title": "李白藏了 1300 年的秘密 😱",
+        "body": "床前明月光…… 这床不是床！\n\n是胡床。\n\n#李白 #唐诗 #冷知识",
+        "tags": ["李白"],
+        "image_cards": None,
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = XiaohongshuAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert len(content.image_prompts) == 9
+    for p in content.image_prompts:
+        assert "现代国风插画" in p
+        assert "无现代元素" in p
+
+
+def test_xiaohongshu_handles_non_dict_card_item():
+    """M3 偶尔把单张卡返回为字符串而不是 dict 元素，adapter 必须 filter 掉并兜底。"""
+    sample = {
+        "title": "李白藏了 1300 年的秘密 😱",
+        "body": "床前明月光…… 这床不是床！\n\n是胡床。\n\n#李白 #唐诗 #冷知识",
+        "tags": ["李白"],
+        "image_cards": ["stray string", {"text": "卡 1", "visual": "现代国风插画：完整画面提示词"}],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = XiaohongshuAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert len(content.image_prompts) == 9
+    assert content.image_prompts[0] == "现代国风插画：完整画面提示词"
+    for p in content.image_prompts[1:]:
+        assert "现代国风插画" in p  # 后续为兜底
+
+
 # ---- 头条 ----
 def test_toutiao_render():
     sample = {

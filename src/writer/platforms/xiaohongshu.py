@@ -39,10 +39,13 @@ class XiaohongshuAdapter(BasePlatformAdapter):
         data = _parse_json_response(result.text)
         # visual 按 yaml 要求已是完整艺术指导级提示词，直接使用，不再拼后缀
         # （卡片文案 text 保留在 meta["image_cards"]，不嵌入画面——image-01 中文文字渲染不可靠）
+        cards = data.get("image_cards") or []
         image_prompts = [
             c["visual"].strip()
-            for c in data.get("image_cards", [])
-            if isinstance(c.get("visual"), str) and c["visual"].strip()
+            for c in cards
+            if isinstance(c, dict)
+            and isinstance(c.get("visual"), str)
+            and c["visual"].strip()
         ]
         # 兜底：少于 9 张用国风兜底补全
         fallback = _guofeng_fallback(seed.suggested_visual or seed.cold_fact_brief)
@@ -54,7 +57,7 @@ class XiaohongshuAdapter(BasePlatformAdapter):
             body=data["body"],
             tags=data.get("tags", []),
             image_prompts=image_prompts[:9],
-            meta={**self._build_meta(seed, tone), "image_cards": data.get("image_cards", [])},
+            meta={**self._build_meta(seed, tone), "image_cards": cards},
         )
 
     def validate(self, content: PlatformContent) -> ValidationResult:
