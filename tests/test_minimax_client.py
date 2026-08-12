@@ -1,7 +1,10 @@
-"""测试 MiniMax M3 客户端（mock 模式，避免真实 API 调用）。"""
+"""测试 MiniMax M3 客户端（mock 模式，避免真实 API 调用）。
+
+MiniMax 走 OpenAI 兼容 /chat/completions 协议，所以 mock 用 openai 的响应结构。
+"""
 import pytest
 from unittest.mock import patch, MagicMock
-import anthropic
+import openai
 from src.minimax_client import (
     MinimaxClient, MinimaxAPIError, MinimaxTemporaryError, CompletionResult,
 )
@@ -20,12 +23,20 @@ def test_client_init_with_key():
     assert client.model == "MiniMax-M3"
 
 
+def _make_openai_response(text: str = "这是测试回复。", prompt_tokens: int = 10, completion_tokens: int = 20):
+    """构造 OpenAI 协议响应 mock。"""
+    resp = MagicMock()
+    resp.choices = [MagicMock()]
+    resp.choices[0].message.content = text
+    resp.choices[0].message = MagicMock(content=text)
+    resp.usage = MagicMock(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
+    return resp
+
+
 def test_complete_returns_text():
     client = MinimaxClient(api_key="test_key", base_url="https://api.test.com/v1")
-    mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="这是测试回复。")]
-    mock_response.usage = MagicMock(input_tokens=10, output_tokens=20)
-    with patch.object(client.client.messages, "create", return_value=mock_response):
+    mock_resp = _make_openai_response("这是测试回复。")
+    with patch.object(client.client.chat.completions, "create", return_value=mock_resp):
         result = client.complete(system="你是助手", user="你好", max_tokens=100)
     assert result.text == "这是测试回复。"
     assert result.input_tokens == 10
@@ -35,8 +46,8 @@ def test_complete_returns_text():
 def test_complete_raises_on_api_error():
     client = MinimaxClient(api_key="test_key", base_url="https://api.test.com/v1")
     with patch.object(
-        client.client.messages, "create",
-        side_effect=anthropic.APIError("internal server error", request=MagicMock(), body=None),
+        client.client.chat.completions, "create",
+        side_effect=openai.APIError("internal server error", request=MagicMock(), body=None),
     ):
         with pytest.raises(MinimaxAPIError):
             client.complete(system="x", user="y", max_tokens=100)
@@ -45,8 +56,8 @@ def test_complete_raises_on_api_error():
 def test_complete_raises_temporary_on_rate_limit():
     client = MinimaxClient(api_key="test_key", base_url="https://api.test.com/v1")
     with patch.object(
-        client.client.messages, "create",
-        side_effect=anthropic.RateLimitError("rate limit hit", response=MagicMock(), body=None),
+        client.client.chat.completions, "create",
+        side_effect=openai.RateLimitError("rate limit hit", response=MagicMock(), body=None),
     ):
         with pytest.raises(MinimaxTemporaryError, match="rate limit"):
             client.complete(system="x", user="y", max_tokens=100)
@@ -55,8 +66,8 @@ def test_complete_raises_temporary_on_rate_limit():
 def test_complete_raises_temporary_on_timeout():
     client = MinimaxClient(api_key="test_key", base_url="https://api.test.com/v1")
     with patch.object(
-        client.client.messages, "create",
-        side_effect=anthropic.APITimeoutError(request=MagicMock()),
+        client.client.chat.completions, "create",
+        side_effect=openai.APITimeoutError(request=MagicMock()),
     ):
         with pytest.raises(MinimaxTemporaryError, match="network"):
             client.complete(system="x", user="y", max_tokens=100)
@@ -65,41 +76,37 @@ def test_complete_raises_temporary_on_timeout():
 def test_complete_raises_temporary_on_connection_error():
     client = MinimaxClient(api_key="test_key", base_url="https://api.test.com/v1")
     with patch.object(
-        client.client.messages, "create",
-        side_effect=anthropic.APIConnectionError(message="conn refused", request=MagicMock()),
+        client.client.chat.completions, "create",
+        side_effect=openai.APIConnectionError(request=MagicMock()),
     ):
         with pytest.raises(MinimaxTemporaryError, match="network"):
             client.complete(system="x", user="y", max_tokens=100)
 
 
-def test_complete_skips_non_text_blocks():
-    """non-text blocks (e.g., tool_use, image) should be filtered out of concatenated text."""
+def test_complete_handles_null_content():
+    """M3 偶发返回 content=null（API 限流/工具调用），应降级为空串不崩。"""
     client = MinimaxClient(api_key="test_key", base_url="https://api.test.com/v1")
-
-    class ToolUseBlock:
-        type = "tool_use"
-        # 故意没有 .text 属性
-
-    mock_response = MagicMock()
-    mock_response.content = [
-        MagicMock(text="第一段。"),
-        ToolUseBlock(),
-        MagicMock(text="第二段。"),
-    ]
-    mock_response.usage = MagicMock(input_tokens=10, output_tokens=20)
-    with patch.object(client.client.messages, "create", return_value=mock_response):
-        result = client.complete(system="x", user="y", max_tokens=100)
-    assert result.text == "第一段。第二段。"
-
-
-def test_complete_handles_empty_content():
-    client = MinimaxClient(api_key="test_key", base_url="https://api.test.com/v1")
-    mock_response = MagicMock()
-    mock_response.content = []
-    mock_response.usage = MagicMock(input_tokens=10, output_tokens=0)
-    with patch.object(client.client.messages, "create", return_value=mock_response):
+    resp = MagicMock()
+    resp.choices = [MagicMock()]
+    resp.choices[0].message.content = None
+    resp.usage = MagicMock(prompt_tokens=10, completion_tokens=0)
+    with patch.object(client.client.chat.completions, "create", return_value=resp):
         result = client.complete(system="x", user="y", max_tokens=100)
     assert result.text == ""
+
+
+def test_complete_handles_no_usage():
+    """API 不返回 usage 时不崩。"""
+    client = MinimaxClient(api_key="test_key", base_url="https://api.test.com/v1")
+    resp = MagicMock()
+    resp.choices = [MagicMock()]
+    resp.choices[0].message.content = "hi"
+    resp.usage = None
+    with patch.object(client.client.chat.completions, "create", return_value=resp):
+        result = client.complete(system="x", user="y", max_tokens=100)
+    assert result.text == "hi"
+    assert result.input_tokens == 0
+    assert result.output_tokens == 0
 
 
 def test_completion_result_fields():

@@ -110,9 +110,25 @@ def _save_article_record(
 
 
 def run_pipeline(
-    date_str: Optional[str] = None, platforms: Optional[List[str]] = None
+    date_str: Optional[str] = None,
+    platforms: Optional[List[str]] = None,
+    no_images: bool = False,
+    no_review: bool = False,
+    dry_run: bool = False,
+    seed_id: Optional[str] = None,
+    allow_repeat_seed: bool = False,
 ) -> dict:
-    """跑一次完整 pipeline。每步 try/except 包裹，失败 log + 降级/返回错误 dict。"""
+    """跑一次完整 pipeline。每步 try/except 包裹，失败 log + 降级/返回错误 dict。
+
+    Args:
+        date_str: 目标日期 (默认今天)
+        platforms: 平台列表（默认 5 个全跑）
+        no_images: 跳过图片生成（调试用）
+        no_review: 跳过 Kimi/M3 预审
+        dry_run: 用 fixture seed + mock adapter（不调 API）
+        seed_id: 强制使用指定 seed（不 curator 选）
+        allow_repeat_seed: 允许 curator 选择最近 60 天内已用过的 seed
+    """
     if date_str is None:
         date_str = datetime.date.today().isoformat()
     if platforms is None:
@@ -128,11 +144,16 @@ def run_pipeline(
     # 2. 知识库（已自带降级）
     seeds = _ensure_seeds()
 
-    # 3. 策展
+    # 3. 策展（或强制指定 seed）
     try:
-        recent = Curator.load_recent_used_ids(days=60)
-        curator = Curator(seeds=seeds, recent_used_ids=recent)
-        seed = curator.pick_seed()
+        if seed_id:
+            seed = next((s for s in seeds if s.id == seed_id), None)
+            if seed is None:
+                return {"date": date_str, "error": f"seed_id={seed_id} not found"}
+        else:
+            recent = set() if allow_repeat_seed else Curator.load_recent_used_ids(days=60)
+            curator = Curator(seeds=seeds, recent_used_ids=recent)
+            seed = curator.pick_seed()
     except Exception as e:
         log_incident("curator", f"{type(e).__name__}: {e}", final_state="failed")
         return {"date": date_str, "error": f"curator failed: {e}"}
@@ -140,9 +161,27 @@ def run_pipeline(
         log_incident("curator", "无可用主题", final_state="failed")
         return {"date": date_str, "error": "无可用主题"}
 
-    # 4. 输出目录
+    # dry_run 模式：覆盖 adapter 的 render 不调真实 API
+    if dry_run:
+        import unittest.mock as _mock
+        for p in platforms:
+            original_cls = ADAPTERS[p]
+            fake_content = type("FakeContent", (), {
+                "platform": p, "title": f"Fake {p}", "body": "x" * 2000,
+                "tags": ["fake"], "image_prompts": ["x"] * (9 if p == "xiaohongshu" else 1),
+                "meta": {"seed_id": seed.id, "tone": "学术"},
+            })()
+            def _fake_render(self, seed, tone, today_hot=""):
+                return fake_content
+            _mock.patch.object(original_cls, "render", _fake_render).start()
+
+    # 4. 输出目录（dry-run 写到 tmp，不污染真产物）
     try:
-        out_dir = output_dir(date_str)
+        if dry_run:
+            import tempfile
+            out_dir = Path(tempfile.mkdtemp(prefix=f"ai_writer_dryrun_{date_str}_"))
+        else:
+            out_dir = output_dir(date_str)
     except Exception as e:
         log_incident("output_dir", f"{type(e).__name__}: {e}", final_state="failed")
         return {"date": date_str, "error": f"output_dir failed: {e}"}
@@ -165,36 +204,97 @@ def run_pipeline(
     except Exception as e:
         log_incident("polish", f"{type(e).__name__}: {e}", final_state="failed")
 
-    # 7. Kimi 预审
+    # 7. Kimi 预审（可跳过）
     review = None
-    try:
-        review = Reviewer().review(contents, seed, date_str=date_str)
-    except Exception as e:
-        log_incident("reviewer", str(e), final_state="failed")
+    if not no_review:
+        try:
+            review = Reviewer().review(contents, seed, date_str=date_str)
+        except Exception as e:
+            log_incident("reviewer", str(e), final_state="failed")
 
-    # 8. 写 markdown
+    # 8. 配图（5 平台共 13 张）— 可跳过
+    image_status = {}  # {filename: {generated: bool, prompt: str}}
+    if no_images:
+        # 跳过：标记全部为占位
+        for p, content in contents.items():
+            for i in range(len(content.image_prompts)):
+                filename = f"{p}_{i+1}.png"
+                image_status[filename] = {"generated": False, "prompt": "SKIPPED"}
+    else:
+        try:
+            gen = ImageGenerator(output_dir=out_dir / "images")
+            # 收集所有任务
+            tasks = []
+            for p, content in contents.items():
+                for i, prompt in enumerate(content.image_prompts):
+                    filename = f"{p}_{i+1}.png"
+                    aspect = {
+                        "wechat": "16:9",
+                        "xiaohongshu": "3:4",
+                        "toutiao": "3:2",
+                        "zhihu": "3:2",
+                        "douyin": "9:16",
+                    }.get(p, "1:1")
+                    tasks.append((p, i, filename, prompt, aspect))
+
+            # 并发执行（max_workers=4，避免触发限流）
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+
+            def _gen_one(p, i, filename, prompt, aspect):
+                try:
+                    result = gen.generate_with_fallback(
+                        prompt=prompt,
+                        filename=filename,
+                        aspect_ratio=aspect,
+                    )
+                    return filename, {
+                        "generated": not result.used_fallback,
+                        "prompt": prompt,
+                    }
+                except Exception as e:
+                    log_incident(f"image_{p}_{i+1}", str(e), final_state="failed")
+                    return filename, {"generated": False, "prompt": prompt}
+
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                futures = [ex.submit(_gen_one, *t) for t in tasks]
+                for f in as_completed(futures):
+                    fname, status = f.result()
+                    image_status[fname] = status
+
+            # 把每平台图状态写到 meta
+            for p, content in contents.items():
+                if not hasattr(content, "meta") or not isinstance(content.meta, dict):
+                    continue
+                content.meta["image_status"] = [
+                    image_status.get(f"{p}_{i+1}.png", {"generated": False})
+                    for i in range(len(content.image_prompts))
+                ]
+        except Exception as e:
+            log_incident("image_gen", str(e), final_state="failed")
+
+    # 9. 写 markdown（图片状态已写入 meta）
     for p, content in contents.items():
         try:
             md = adapters[p].to_markdown(content)
+            # 在 markdown 末尾追加图片生成状态（如有 fallback）
+            n_fallback = sum(
+                1 for s in content.meta.get("image_status", []) if not s.get("generated")
+            )
+            if n_fallback > 0 and content.meta.get("image_status"):
+                fallback_section = (
+                    f"\n\n---\n\n## ⚠️ 配图生成报告\n\n"
+                    f"- 总数：{len(content.meta['image_status'])} 张\n"
+                    f"- 成功：{len(content.meta['image_status']) - n_fallback} 张\n"
+                    f"- **占位（需手动重生成）**：{n_fallback} 张\n\n"
+                    f"占位图为 SVG placeholder，文件位于 `output/{date_str}/images/`。"
+                    f"重生成命令：\n```bash\n"
+                    f"python -c \"from src.image_gen.generator import ImageGenerator; "
+                    f"ImageGenerator().generate('PROMPT', '{p}_N.png', '1024x1024')\"\n```\n"
+                )
+                md += fallback_section
             (out_dir / f"{p}.md").write_text(md, encoding="utf-8")
         except Exception as e:
             log_incident(f"write_{p}", str(e), final_state="failed")
-
-    # 9. 配图（5 平台共 13 张）
-    try:
-        gen = ImageGenerator(output_dir=out_dir / "images")
-        for p, content in contents.items():
-            for i, prompt in enumerate(content.image_prompts):
-                try:
-                    gen.generate_with_fallback(
-                        prompt=prompt,
-                        filename=f"{p}_{i+1}.png",
-                        size="1024x1024",
-                    )
-                except Exception as e:
-                    log_incident(f"image_{p}_{i+1}", str(e), final_state="failed")
-    except Exception as e:
-        log_incident("image_gen", str(e), final_state="failed")
 
     # 10. 写 SQLite（带状态判定）
     try:

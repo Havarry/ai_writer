@@ -2,7 +2,7 @@
 from typing import Optional
 from src.writer.platforms.base import (
     BasePlatformAdapter, PlatformContent, ValidationResult, Tone,
-    _load_prompts, _parse_json_response,
+    _load_prompts, _parse_json_response, _guofeng_fallback, _resolve_image_prompts,
 )
 from src.knowledge_base.models import Seed
 from src.minimax_client import MinimaxClient
@@ -41,7 +41,10 @@ class ZhihuAdapter(BasePlatformAdapter):
             title=data["title"],
             body=data["body"],
             tags=data.get("tags", []),
-            image_prompts=[f"插图：{seed.cold_fact_brief}，1200x800 横版，学术风"],
+            image_prompts=_resolve_image_prompts(
+                data, self.image_count,
+                [_guofeng_fallback(seed.suggested_visual or seed.cold_fact_brief)],
+            ),
             meta=self._build_meta(seed, tone),
         )
 

@@ -2,7 +2,7 @@
 from typing import Optional
 from src.writer.platforms.base import (
     BasePlatformAdapter, PlatformContent, ValidationResult, Tone,
-    _load_prompts, _parse_json_response,
+    _load_prompts, _parse_json_response, _guofeng_fallback, _resolve_image_prompts,
 )
 from src.knowledge_base.models import Seed
 from src.minimax_client import MinimaxClient
@@ -40,9 +40,14 @@ class DouyinAdapter(BasePlatformAdapter):
             title=data["title"],
             body=data["body"],
             tags=data.get("tags", []),
-            image_prompts=[
-                f"{data.get('first_image_visual', seed.cold_fact_brief)}，1080x1920 竖版，首图"
-            ],
+            image_prompts=_resolve_image_prompts(
+                data, self.image_count,
+                [_guofeng_fallback(
+                    data.get("first_image_visual")
+                    or seed.suggested_visual
+                    or seed.cold_fact_brief
+                )],
+            ),
             meta=self._build_meta(seed, tone),
         )
 

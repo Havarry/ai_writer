@@ -1,6 +1,7 @@
 """测试主 pipeline（所有外部 API 都被 mock，测试不联网）。"""
 import json
 import sqlite3
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -132,9 +133,13 @@ def test_run_pipeline_end_to_end(isolated_dirs, monkeypatch):
         ),
     )
     images = []
+
+    def _fake_gen(self, prompt, filename, aspect_ratio):
+        images.append(filename)
+        return MagicMock(used_fallback=False)
+
     monkeypatch.setattr(
-        "src.pipeline.ImageGenerator.generate_with_fallback",
-        lambda self, prompt, filename, size: images.append(filename),
+        "src.pipeline.ImageGenerator.generate_with_fallback", _fake_gen
     )
 
     result = run_pipeline(date_str="2026-08-10")

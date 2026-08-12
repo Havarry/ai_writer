@@ -146,3 +146,39 @@ def test_load_prompts_file_missing_raises_clear_error(tmp_path):
     missing = tmp_path / "nope.yaml"
     with pytest.raises(FileNotFoundError, match="Prompt template not found"):
         base_mod._load_prompts(missing)
+
+
+# --- image_prompts 接入（M3 优先 + 国风兜底） ---
+
+def test_render_uses_m3_image_prompts_when_present():
+    sample_json = json.dumps({
+        "title": "李白《静夜思》的'床'不是床",
+        "body": SAMPLE_BODY,
+        "tags": ["李白"],
+        "image_prompts": ["现代国风插画：M3 写的完整题图提示词"],
+    }, ensure_ascii=False)
+    mock_resp = MagicMock()
+    mock_resp.text = sample_json
+    adapter = WechatAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="学术")
+    assert content.image_prompts == ["现代国风插画：M3 写的完整题图提示词"]
+
+
+def test_render_falls_back_to_guofeng_prompt():
+    sample_json = json.dumps({
+        "title": "李白《静夜思》的'床'不是床",
+        "body": SAMPLE_BODY,
+        "tags": ["李白"],
+    }, ensure_ascii=False)
+    mock_resp = MagicMock()
+    mock_resp.text = sample_json
+    adapter = WechatAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="学术")
+    assert len(content.image_prompts) == 1
+    p = content.image_prompts[0]
+    assert "现代国风插画" in p
+    assert "月光下胡床" in p  # make_seed().suggested_visual
+    assert "无现代元素" in p
+    assert "900x500" not in p  # 旧模板的像素尺寸必须消失

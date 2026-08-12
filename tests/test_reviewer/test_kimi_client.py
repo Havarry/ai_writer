@@ -54,7 +54,7 @@ def test_check_uses_correct_command():
     with patch("subprocess.run", return_value=mock_proc) as mock_run:
         client.check(prompt="prompt hello")
     args = mock_run.call_args[0][0]
-    assert args == ["/custom/kimi", "--print", "--output", "json", "--prompt", "prompt hello"]
+    assert args == ["/custom/kimi", "--prompt", "prompt hello", "--output-format", "text"]
 
 
 def test_check_raises_on_timeout():

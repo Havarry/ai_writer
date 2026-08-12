@@ -3,7 +3,7 @@ import json
 from typing import Optional
 from src.writer.platforms.base import (
     BasePlatformAdapter, PlatformContent, ValidationResult, Tone,
-    _load_prompts, _parse_json_response,
+    _load_prompts, _parse_json_response, _guofeng_fallback,
 )
 from src.knowledge_base.models import Seed
 from src.minimax_client import MinimaxClient
@@ -37,20 +37,27 @@ class XiaohongshuAdapter(BasePlatformAdapter):
             max_tokens=3000, temperature=0.8,
         )
         data = _parse_json_response(result.text)
+        # visual 按 yaml 要求已是完整艺术指导级提示词，直接使用，不再拼后缀
+        # （卡片文案 text 保留在 meta["image_cards"]，不嵌入画面——image-01 中文文字渲染不可靠）
+        cards = data.get("image_cards") or []
         image_prompts = [
-            f"{c['visual']}，3:4 竖版 1242x1660，卡片风格，文字 '{c['text']}'"
-            for c in data.get("image_cards", [])
+            c["visual"].strip()
+            for c in cards
+            if isinstance(c, dict)
+            and isinstance(c.get("visual"), str)
+            and c["visual"].strip()
         ]
-        # 兜底：少于 9 张补全
+        # 兜底：少于 9 张用国风兜底补全
+        fallback = _guofeng_fallback(seed.suggested_visual or seed.cold_fact_brief)
         while len(image_prompts) < 9:
-            image_prompts.append(f"古风插画：{seed.cold_fact_brief}，3:4 竖版")
+            image_prompts.append(fallback)
         return PlatformContent(
             platform=self.platform,
             title=data["title"],
             body=data["body"],
             tags=data.get("tags", []),
             image_prompts=image_prompts[:9],
-            meta={**self._build_meta(seed, tone), "image_cards": data.get("image_cards", [])},
+            meta={**self._build_meta(seed, tone), "image_cards": cards},
         )
 
     def validate(self, content: PlatformContent) -> ValidationResult:
