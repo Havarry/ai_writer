@@ -60,6 +60,51 @@ def test_xiaohongshu_validate_fails_short_body():
     assert any("正文" in e for e in result.errors)
 
 
+def test_xiaohongshu_visual_used_verbatim_no_template_suffix():
+    """visual 已是完整提示词，adapter 不得再拼 '3:4 竖版 1242x1660' 等模板后缀。"""
+    sample = {
+        "title": "李白藏了 1300 年的秘密 😱",
+        "body": "床前明月光…… 这床不是床！\n\n是胡床。\n\n#李白 #唐诗 #冷知识",
+        "tags": ["李白"],
+        "image_cards": [
+            {"text": f"卡片 {i}", "visual": f"现代国风插画：完整画面提示词 {i}"}
+            for i in range(9)
+        ],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = XiaohongshuAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert content.image_prompts[0] == "现代国风插画：完整画面提示词 0"
+    for p in content.image_prompts:
+        assert "1242x1660" not in p
+        assert "卡片风格" not in p
+
+
+def test_xiaohongshu_missing_cards_filled_with_guofeng():
+    """M3 只返回 5 张卡时，后 4 张用国风兜底补齐。"""
+    sample = {
+        "title": "李白藏了 1300 年的秘密 😱",
+        "body": "床前明月光…… 这床不是床！\n\n是胡床。\n\n#李白 #唐诗 #冷知识",
+        "tags": ["李白"],
+        "image_cards": [
+            {"text": f"卡片 {i}", "visual": f"现代国风插画：完整画面提示词 {i}"}
+            for i in range(5)
+        ],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = XiaohongshuAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert len(content.image_prompts) == 9
+    assert content.image_prompts[4] == "现代国风插画：完整画面提示词 4"
+    for p in content.image_prompts[5:]:
+        assert "现代国风插画" in p
+        assert "无现代元素" in p
+
+
 # ---- 头条 ----
 def test_toutiao_render():
     sample = {
