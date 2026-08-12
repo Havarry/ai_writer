@@ -21,8 +21,9 @@ def test_health():
 
 def test_api_today_returns_structure(tmp_path, monkeypatch):
     monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
-    (tmp_path / "2026-08-10").mkdir()  # 显式创建
-    md = tmp_path / "2026-08-10" / "wechat.md"
+    today = datetime.date.today().isoformat()
+    (tmp_path / today).mkdir()  # 显式创建
+    md = tmp_path / today / "wechat.md"
     md.write_text("# 测试\n内容", encoding="utf-8")
     resp = client.get("/api/today")
     assert resp.status_code == 200

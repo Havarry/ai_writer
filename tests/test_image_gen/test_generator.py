@@ -108,8 +108,8 @@ def test_call_api_uses_correct_url(gen, monkeypatch):
         captured["url"] = url
         r = MagicMock = type("R", (), {})()
         r.status_code = 200
-        r.text = '{"data": {"image_base64": [""]}}'
-        r.json = lambda: {"data": {"image_base64": [""]}}
+        r.text = '{"data": {"image_base64": ["aGVsbG8="]}}'
+        r.json = lambda: {"data": {"image_base64": ["aGVsbG8="]}}
         return r
 
     with patch("src.image_gen.generator.requests.post", side_effect=fake_post):
@@ -125,8 +125,8 @@ def test_call_api_sends_correct_payload(gen, monkeypatch):
         captured["json"] = kwargs.get("json")
         r = type("R", (), {})()
         r.status_code = 200
-        r.text = '{"data": {"image_base64": [""]}}'
-        r.json = lambda: {"data": {"image_base64": [""]}}
+        r.text = '{"data": {"image_base64": ["aGVsbG8="]}}'
+        r.json = lambda: {"data": {"image_base64": ["aGVsbG8="]}}
         return r
 
     with patch("src.image_gen.generator.requests.post", side_effect=fake_post):
