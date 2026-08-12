@@ -197,7 +197,8 @@ def test_douyin_render():
         content = adapter.render(make_seed(), tone="脑洞")
     assert len(content.title) <= 15
     assert len(content.image_prompts) == 1  # 新增：图片数
-    assert "1080x1920" in content.image_prompts[0]
+    assert "1080x1920" not in content.image_prompts[0]  # 像素尺寸已禁止
+    assert "现代国风插画" in content.image_prompts[0]   # 无 image_prompts 字段 → 国风兜底
 
 
 def test_douyin_validate_pass_when_in_range():
@@ -212,3 +213,37 @@ def test_douyin_validate_pass_when_in_range():
     assert 50 <= len(content.body) <= 100
     result = DouyinAdapter().validate(content)
     assert result.ok, result.errors
+
+
+def test_douyin_uses_m3_image_prompts_when_present():
+    sample = {
+        "title": "李白这首诗藏秘密",
+        "body": "这是 50 字符的合规抖音正文，能通过长度校验。" + "补" * 30,
+        "first_image_visual": "月光下胡床",
+        "tags": ["李白"],
+        "image_prompts": ["现代国风插画：M3 写的完整首图提示词"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = DouyinAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert content.image_prompts == ["现代国风插画：M3 写的完整首图提示词"]
+
+
+def test_douyin_fallback_uses_first_image_visual():
+    sample = {
+        "title": "李白这首诗藏秘密",
+        "body": "这是 50 字符的合规抖音正文，能通过长度校验。" + "补" * 30,
+        "first_image_visual": "月光下胡床",
+        "tags": ["李白"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = DouyinAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    p = content.image_prompts[0]
+    assert "现代国风插画" in p
+    assert "月光下胡床" in p  # 兜底采用 first_image_visual
+    assert "无现代元素" in p
