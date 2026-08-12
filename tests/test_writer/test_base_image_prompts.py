@@ -47,3 +47,15 @@ def test_resolve_all_fallback_when_all_blank():
     data = {"image_prompts": ["", "   "]}
     out = _resolve_image_prompts(data, 2, ["兜底"])
     assert out == ["兜底", "兜底"]
+
+
+def test_resolve_pads_with_fallbacks_repeated():
+    """fallbacks 列表 < count 时按循环补齐到 count。"""
+    out = _resolve_image_prompts({}, 4, ["A", "B"])
+    assert out == ["A", "B", "A", "B"]
+
+
+def test_resolve_handles_negative_count_safely():
+    """count 为负数时返回空列表，不进入死循环。"""
+    out = _resolve_image_prompts({"image_prompts": ["X", "Y"]}, -1, ["A"])
+    assert out == []

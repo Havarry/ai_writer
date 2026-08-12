@@ -73,7 +73,9 @@ def _resolve_image_prompts(data: dict, count: int, fallbacks: List[str]) -> List
     - str 归一化为 [str]
     - 去首尾空白、丢弃空串
     - 超出 count 截断
+    - count <= 0 返回空列表（防负数导致下面的 while 死循环）
     """
+    count = max(0, count)  # guard against negative count
     raw = data.get("image_prompts")
     if isinstance(raw, str):
         raw = [raw]
