@@ -85,6 +85,39 @@ def test_toutiao_validate_short_body_fails():
     assert not result.ok
 
 
+def test_toutiao_uses_m3_image_prompts_when_present():
+    sample = {
+        "title": "李白《静夜思》藏了 1300 年的秘密",
+        "body": "床前明月光……\n\n这床不是床。\n\n你猜是什么？\n" * 16,
+        "tags": ["李白"],
+        "image_prompts": ["现代国风插画：M3 写的完整封面提示词"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = ToutiaoAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert content.image_prompts == ["现代国风插画：M3 写的完整封面提示词"]
+
+
+def test_toutiao_falls_back_to_guofeng_prompt():
+    sample = {
+        "title": "李白《静夜思》藏了 1300 年的秘密",
+        "body": "床前明月光……\n\n这床不是床。\n\n你猜是什么？\n" * 16,
+        "tags": ["李白"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = ToutiaoAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="脑洞")
+    assert len(content.image_prompts) == 1
+    p = content.image_prompts[0]
+    assert "现代国风插画" in p
+    assert "无现代元素" in p
+    assert "1080x720" not in p  # 旧模板像素尺寸必须消失
+
+
 # ---- 知乎 ----
 def test_zhihu_render():
     sample = {
