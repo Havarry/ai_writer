@@ -66,17 +66,24 @@ def test_detect_finds_fuzzy_phrase():
 # ---- polish_text happy path ----
 
 def test_polish_text_happy_path():
+    """Blacklist matched → strip via _simple_strip, skip M3 (saves quota).
+
+    行为变更（Task 3）：以前会调 M3 改写并设 used_fallback=False；
+    现在黑名单命中直接 _simple_strip，used_fallback=True 且不调 M3。
+    """
     class FakeClient:
-        def complete(self, system, user, max_tokens, temperature):
-            r = MagicMock()
-            r.text = "李白很牛，家世显赫。"  # AI 短语已去除
-            r.usage = MagicMock(input_tokens=10, output_tokens=20)
-            return r
+        def __init__(self):
+            self.called = False
+        def complete(self, *a, **kw):
+            self.called = True
+            raise RuntimeError("不应该被调用：黑名单命中应跳过 M3")
 
     text = "值得注意的是，李白很牛。"
-    result = polish_text(text=text, platform="wechat", tone="学术", client=FakeClient())
+    client = FakeClient()
+    result = polish_text(text=text, platform="wechat", tone="学术", client=client)
     assert "值得注意的是" not in result.text
-    assert result.used_fallback is False
+    assert result.used_fallback is True
+    assert client.called is False  # 关键：M3 完全没被调用
 
 
 def test_polish_text_no_ai_phrases():
