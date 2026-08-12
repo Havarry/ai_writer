@@ -113,6 +113,8 @@ python run.py  # 启动 FastAPI + 调度器
 | **SVG placeholder** 失败时 | 避免 0 字节陷阱；明确显示"[图片未生成]" + 错误信息 |
 | **Port 5055** | macOS AirPlay Receiver 占用 5000 |
 | **Pipeline 步骤顺序** | curator → adapters → polish → review → images → markdown（让 meta.image_status 写入后再写 md） |
+| **图片提示词由 M3 生成** | adapter 硬编码模板导致千图一面；现各平台 JSON 输出 `image_prompts`（xhs 用 `image_cards[].visual`），缺失时走 `_guofeng_fallback` 兜底 |
+| **提示词禁写像素尺寸/比喻词** | image-01 实测：尺寸由 aspect_ratio 参数决定；「瘦骨嶙峋」会被画成骨架，「孤城剪影」会被画成现代天际线 |
 
 ## ⚠️ 已知限制
 
