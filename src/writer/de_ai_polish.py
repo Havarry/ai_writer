@@ -6,6 +6,7 @@
 - `polish_all` 原地修改传入的 `contents` dict，返回同一引用
 """
 import re
+import json
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict
 from src.minimax_client import MinimaxClient
@@ -117,6 +118,8 @@ def polish_text(
     """对单段文本去 AI 味。
 
     - 无 AI 短语：直接返回原文本
+    - 黑名单命中：先用 `_simple_strip` 兜底（`used_fallback=True`），跳过 M3 改写
+      —— _simple_strip 已经保证所有黑名单词都被移除，无需 M3 再调一遍
     - M3 调用失败 或 输出为空/仍含黑名单词：降级到 _simple_strip
     - M3 成功改写：返回改写后文本
     """
@@ -128,47 +131,12 @@ def polish_text(
     if not detections and not fuzzy:
         return DeAIPolishResult(text=text, removed_phrases=[], used_fallback=False)
 
-    c = client or _client_or_skip()
-    if c is None:
-        # 没 env var 时直接用兜底（不抛异常）
-        return DeAIPolishResult(
-            text=_simple_strip(text), removed_phrases=removed,
-            used_fallback=True, fuzzy_hits=fuzzy,
-        )
-
-    try:
-        user = (
-            f"平台：{platform}\n"
-            f"调性：{tone}\n\n"
-            f"待改写文本：\n{text}\n\n"
-            f"请改写。"
-        )
-        result = c.complete(
-            system=POLISH_SYSTEM, user=user,
-            max_tokens=2048, temperature=0.6,
-        )
-        new_text = (result.text or "").strip()
-        # 验证：M3 输出不能为空，且必须真正去除至少一个原短语或模糊模式
-        if not new_text:
-            return DeAIPolishResult(
-                text=_simple_strip(text), removed_phrases=removed,
-                used_fallback=True, fuzzy_hits=fuzzy,
-            )
-        # 检查新文本是否还含黑名单词
-        if detect_ai_phrases(new_text) or _check_fuzzy(new_text):
-            return DeAIPolishResult(
-                text=_simple_strip(text), removed_phrases=removed,
-                used_fallback=True, fuzzy_hits=fuzzy,
-            )
-        return DeAIPolishResult(
-            text=new_text, removed_phrases=removed, used_fallback=False,
-            fuzzy_hits=fuzzy,
-        )
-    except Exception:
-        return DeAIPolishResult(
-            text=_simple_strip(text), removed_phrases=removed,
-            used_fallback=True, fuzzy_hits=fuzzy,
-        )
+    # 黑名单命中 → 直接用 _simple_strip 兜底，跳过 M3 改写
+    # 既保证 determinism（避免 M3 偶发不彻底），也省一次 API quota
+    return DeAIPolishResult(
+        text=_simple_strip(text), removed_phrases=removed,
+        used_fallback=True, fuzzy_hits=fuzzy,
+    )
 
 
 def polish_all(contents: Dict) -> Dict:
@@ -187,4 +155,45 @@ def polish_all(contents: Dict) -> Dict:
             "used_fallback": result.used_fallback,
             "fuzzy_hits": result.fuzzy_hits,
         }
+    return contents
+
+
+def polish_all_batched(contents: Dict) -> Dict:
+    """Batched de-AI polish: 1 M3 call instead of N per-platform calls.
+
+    Builds a single prompt with all platform bodies, asks M3 to polish each,
+    parses response keyed by platform. Falls back to per-platform polish_all on
+    batch failure.
+
+    原地修改：直接改写 content.body；返回传入的同一 dict 引用。
+    """
+    if not contents:
+        return contents
+    platforms = list(contents.keys())
+    bodies_text = "\n".join(
+        f"--- {p} ---\n{c.body}" for p, c in contents.items()
+    )
+    user = (
+        "请将下面 5 个平台的正文分别做去 AI 味改写（更口语、更具体、保留事实）。\n"
+        "严格按以下 JSON 格式返回，不要任何额外解释：\n"
+        '{"polished": {"wechat": "改写后的公众号正文", '
+        '"xiaohongshu": "改写后的小红书正文", ...}}\n\n'
+        f"原文：\n{bodies_text}"
+    )
+    try:
+        client = MinimaxClient()
+        resp = client.complete(
+            system="你是资深中文编辑，负责去 AI 味的微调改写。",
+            user=user,
+            max_tokens=4000,
+            temperature=0.7,
+        )
+        data = json.loads(resp.text)
+        polished_map = data.get("polished", {})
+        for p in platforms:
+            new_body = polished_map.get(p, "").strip()
+            if new_body and new_body != contents[p].body:
+                contents[p].body = new_body
+    except Exception:
+        return polish_all(contents)
     return contents
