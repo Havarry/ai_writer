@@ -1,8 +1,14 @@
-"""MiniMax 图片生成器。
+"""MiniMax 图片生成器（base64 模式，避免 OSS 链接过期）。
+
+按官方文档 (https://platform.minimaxi.com/docs/guides/image-generation)：
+- 端点：POST {base_url}/image_generation（base_url 默认含 /v1）
+- payload：model, prompt, aspect_ratio（如 "16:9"）, response_format="base64"
+- 响应：{"data": {"image_base64": ["base64字符串", ...]}}
 
 `generate_with_fallback` 是 pipeline 的主要入口：API 任何失败（限流、超时、
-4xx/5xx、空 data、缺 url、非 JSON 响应）都降级到占位空文件，不让 pipeline 中断。
+4xx/5xx、空 data、缺 base64、非 JSON 响应）都降级到占位 SVG，不让 pipeline 中断。
 """
+import base64
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -14,19 +20,12 @@ class ImageGenError(ValueError):
     """图片生成 API 返回内容无法解析（区别于限流/网络错误）。"""
 
 
-def _save_to_disk(url: str, path: Path) -> Path:
-    """下载图片到本地（生产路径），测试里被 mock 掉。"""
-    resp = requests.get(url, timeout=30)
-    resp.raise_for_status()
-    path.write_bytes(resp.content)
-    return path
-
-
 @dataclass
 class ImageResult:
     path: Path
-    url: str
+    url: str  # 留作兼容，但 base64 模式不返回 url
     used_fallback: bool = False
+    image_b64: str = ""  # 调试用
 
 
 class ImageGenerator:
@@ -43,9 +42,14 @@ class ImageGenerator:
         self.output_dir = output_dir or (project_root() / "output" / "images")
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def _call_api(self, prompt: str, size: str) -> dict:
-        """调 MiniMax 图片生成 API。"""
-        url = f"{self.base_url}/image_generation"
+    def _call_api(self, prompt: str, aspect_ratio: str = "1:1") -> dict:
+        """调 MiniMax 图片生成 API（base64 模式）。
+
+        按官方 demo：URL = base_url + "/image_generation"
+        payload: model, prompt, aspect_ratio, response_format="base64"
+        """
+        base = self.base_url.rstrip("/")
+        url = base + "/image_generation"
         resp = requests.post(
             url,
             headers={
@@ -55,43 +59,77 @@ class ImageGenerator:
             json={
                 "model": self.model,
                 "prompt": prompt,
-                "size": size,
+                "aspect_ratio": aspect_ratio,
+                "response_format": "base64",
             },
             timeout=60,
         )
-        resp.raise_for_status()
-        return resp.json()
+        # 详细错误信息
+        if resp.status_code != 200:
+            raise ImageGenError(
+                f"HTTP {resp.status_code}: {resp.text[:200]}"
+            )
+        try:
+            return resp.json()
+        except ValueError as e:
+            raise ImageGenError(f"非 JSON 响应: {resp.text[:200]}") from e
 
     @staticmethod
-    def _extract_url(data: dict) -> str:
-        """从 API 响应里抽 url。失败抛 ImageGenError。"""
+    def _extract_b64(data: dict) -> str:
+        """从 base64 模式响应抽第一张图。
+
+        官方格式：{"data": {"image_base64": ["base64字符串", ...]}}
+        也兼容：{"data": [{"b64_json": "..."}]} 或 [{"base64": "..."}]
+        """
         items = data.get("data")
-        if not isinstance(items, list) or not items:
-            raise ImageGenError(f"API response missing 'data' list: {data!r}")
-        first = items[0]
-        if not isinstance(first, dict):
-            raise ImageGenError(f"API response data[0] not a dict: {first!r}")
-        url = first.get("url")
-        if not isinstance(url, str) or not url:
-            raise ImageGenError(f"API response data[0] missing 'url': {first!r}")
-        return url
+        if items is None:
+            raise ImageGenError(f"API response missing 'data': {data!r}")
+        # 字典格式：{"image_base64": [...]}
+        if isinstance(items, dict):
+            b64s = items.get("image_base64")
+            if isinstance(b64s, list) and b64s:
+                first = b64s[0]
+                if isinstance(first, str) and first:
+                    return first
+            raise ImageGenError(f"API response data missing 'image_base64' list: {data!r}")
+        # 列表格式（兼容）
+        if isinstance(items, list) and items:
+            first = items[0]
+            if isinstance(first, dict):
+                for key in ("b64_json", "base64", "image_base64"):
+                    v = first.get(key)
+                    if isinstance(v, str) and v:
+                        return v
+            elif isinstance(first, str) and first:
+                return first
+            raise ImageGenError(f"API response data[0] missing base64: {first!r}")
+        raise ImageGenError(f"API response data not list or dict: {data!r}")
+
+    def _save_b64(self, b64: str, path: Path) -> None:
+        path.write_bytes(base64.b64decode(b64))
 
     def generate(
-        self, prompt: str, filename: str, size: str = "1024x1024"
+        self,
+        prompt: str,
+        filename: str,
+        aspect_ratio: str = "1:1",
     ) -> ImageResult:
-        # 防 path traversal：只取 basename
+        """生成单张图（base64 模式，无 url 返回）。"""
         safe_name = Path(filename).name
         path = self.output_dir / safe_name
-        data = self._call_api(prompt, size)
-        url = self._extract_url(data)
-        _save_to_disk(url, path)
-        return ImageResult(path=path, url=url, used_fallback=False)
+        data = self._call_api(prompt, aspect_ratio=aspect_ratio)
+        b64 = self._extract_b64(data)
+        self._save_b64(b64, path)
+        return ImageResult(path=path, url="", used_fallback=False, image_b64=b64[:50])
 
     def generate_with_fallback(
-        self, prompt: str, filename: str, size: str = "1024x1024"
+        self,
+        prompt: str,
+        filename: str,
+        aspect_ratio: str = "1:1",
     ) -> ImageResult:
         try:
-            return self.generate(prompt, filename, size)
+            return self.generate(prompt, filename, aspect_ratio=aspect_ratio)
         except (
             requests.RequestException,
             ImageGenError,
@@ -101,7 +139,18 @@ class ImageGenerator:
         ) as e:
             safe_name = Path(filename).name
             path = self.output_dir / safe_name
-            path.write_bytes(b"")
+            # 写 SVG placeholder 让人能看出是 stub（非 0 字节陷阱）
+            placeholder = (
+                f'<?xml version="1.0"?>\n'
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">\n'
+                f'  <rect width="512" height="512" fill="#f5f5f5"/>\n'
+                f'  <text x="256" y="240" font-size="20" text-anchor="middle" fill="#999">[图片未生成]</text>\n'
+                f'  <text x="256" y="270" font-size="14" text-anchor="middle" fill="#bbb">{safe_name}</text>\n'
+                f'  <text x="256" y="300" font-size="11" text-anchor="middle" fill="#ccc">prompt: {prompt[:60]}...</text>\n'
+                f'  <text x="256" y="330" font-size="10" text-anchor="middle" fill="#e88">[err: {str(e)[:50]}]</text>\n'
+                f'</svg>\n'
+            )
+            path.write_text(placeholder, encoding="utf-8")
             return ImageResult(
                 path=path, url="", used_fallback=True,
             )
