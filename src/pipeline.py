@@ -195,7 +195,7 @@ def run_pipeline(
             contents[p] = adapter.render(seed, tone=adapter.default_tone, today_hot="")
             adapters[p] = adapter
         except Exception as e:
-            log_incident(f"platform_{p}", str(e), final_state="failed")
+            log_incident(f"platform_{p}", str(e), final_state="failed", exc=e)
             continue
 
     # 6. 去 AI 味（原地改写 content.body）
