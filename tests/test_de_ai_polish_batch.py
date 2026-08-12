@@ -82,3 +82,13 @@ def test_polish_all_batched_writes_meta():
         }))
         polish_all_batched(contents)
     assert "de_ai_polish" in contents["wechat"].meta
+
+
+def test_polish_all_batched_handles_fenced_json():
+    """M3 sometimes wraps JSON in ```json ... ``` fences; batched should still parse."""
+    contents = {"wechat": _pc("wechat", "old")}
+    fenced_response = '```json\n{"polished": {"wechat": "new"}}\n```'
+    with patch("src.writer.de_ai_polish.MinimaxClient") as mock_cls:
+        mock_cls.return_value.complete.return_value = MagicMock(text=fenced_response)
+        polish_all_batched(contents)
+    assert contents["wechat"].body == "new"

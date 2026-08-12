@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict
 from src.minimax_client import MinimaxClient
+from src.writer.platforms.base import _parse_json_response
 
 
 # 固定短语：精确匹配
@@ -188,7 +189,8 @@ def polish_all_batched(contents: Dict) -> Dict:
             max_tokens=4000,
             temperature=0.7,
         )
-        data = json.loads(resp.text)
+        # 兼容 M3 偶发用 ```json ... ``` 包裹返回：复用 base 的 fence-tolerant 解析器
+        data = _parse_json_response(resp.text)
         polished_map = data.get("polished", {})
         for p in platforms:
             new_body = polished_map.get(p, "").strip()
