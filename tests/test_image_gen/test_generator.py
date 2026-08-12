@@ -1,11 +1,16 @@
-"""测试图片生成器（base64 模式）。"""
+"""测试图片生成器（mmx CLI subprocess wrapper）。"""
 import base64
-import json
+import subprocess
 import pytest
-import requests
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 from pathlib import Path
-from src.image_gen.generator import ImageGenerator, ImageResult, ImageGenError
+
+from src.image_gen.generator import ImageGenerator, ImageResult
+from src.minimax_cli.errors import (
+    MmxError,
+    MmXUnexpectedError,
+    MmXParseError,
+)
 
 
 @pytest.fixture
@@ -14,62 +19,39 @@ def gen(tmp_path, monkeypatch):
     return ImageGenerator(output_dir=tmp_path)
 
 
+def _completed(stdout: str = "aGVsbG8=", returncode: int = 0, stderr: str = "") -> MagicMock:
+    """Helper: build a fake subprocess.CompletedProcess."""
+    p = MagicMock(spec=subprocess.CompletedProcess)
+    p.returncode = returncode
+    p.stdout = stdout
+    p.stderr = stderr
+    return p
+
+
 # ---- happy path ----
 
-def test_generator_uses_default_model(monkeypatch):
-    monkeypatch.setenv("MINIMAX_API_KEY", "test_key")
-    g = ImageGenerator()
-    assert g.model is not None
-    assert "image" in g.model.lower() or len(g.model) > 0
-
-
 def test_generate_image_returns_path_base64(gen):
-    """API 返回 base64 格式，应正确解码保存。"""
-    fake_b64 = base64.b64encode(b"\x89PNG_FAKE_BYTES").decode()
-    fake_response = {"data": {"image_base64": [fake_b64]}}
-    with patch.object(gen, "_call_api", return_value=fake_response):
+    """mmx 返回 raw base64 stdout，generator 应正确解码保存。"""
+    fake_bytes = b"\x89PNG_FAKE_BYTES"
+    fake_b64 = base64.b64encode(fake_bytes).decode()
+
+    def fake_run(cmd, **kwargs):
+        return _completed(stdout=fake_b64)
+
+    with patch("src.minimax_cli.runner.subprocess.run", side_effect=fake_run):
         result = gen.generate(prompt="古风", filename="test.png", aspect_ratio="1:1")
     assert result.path.exists()
-    assert result.path.stat().st_size == len(b"\x89PNG_FAKE_BYTES")
+    assert result.path.stat().st_size == len(fake_bytes)
     assert result.used_fallback is False
-
-
-# ---- _extract_b64 各种格式 ----
-
-def test_extract_b64_from_dict_with_image_base64():
-    """官方格式：{"data": {"image_base64": [...]}}"""
-    b64 = base64.b64encode(b"x").decode()
-    out = ImageGenerator._extract_b64({"data": {"image_base64": [b64]}})
-    assert out == b64
-
-
-def test_extract_b64_from_list_with_b64_json():
-    """兼容格式：{"data": [{"b64_json": "..."}]}"""
-    b64 = base64.b64encode(b"x").decode()
-    out = ImageGenerator._extract_b64({"data": [{"b64_json": b64}]})
-    assert out == b64
-
-
-def test_extract_b64_missing_raises():
-    with pytest.raises(ImageGenError, match="image_base64"):
-        ImageGenerator._extract_b64({"data": {}})
-
-
-def test_extract_b64_empty_list_raises():
-    with pytest.raises(ImageGenError):
-        ImageGenerator._extract_b64({"data": {"image_base64": []}})
-
-
-def test_extract_b64_missing_data_raises():
-    with pytest.raises(ImageGenError, match="missing 'data'"):
-        ImageGenerator._extract_b64({})
 
 
 # ---- 异常路径（关键合约） ----
 
-def test_generate_falls_back_on_empty_data(gen):
-    """API 返回 200 + 空 data，应降级而非抛异常。"""
-    with patch.object(gen, "_call_api", return_value={"data": {}}):
+def test_generate_falls_back_on_empty_stdout(gen):
+    """mmx 返回 200 + 空 stdout，应降级而非抛异常。"""
+    def fake_run(cmd, **kwargs):
+        return _completed(stdout="")
+    with patch("src.minimax_cli.runner.subprocess.run", side_effect=fake_run):
         result = gen.generate_with_fallback(prompt="x", filename="x.png")
     assert result.used_fallback is True
     assert result.path.exists()
@@ -78,71 +60,77 @@ def test_generate_falls_back_on_empty_data(gen):
     assert "图片未生成" in content
 
 
-def test_generate_falls_back_on_network_error(gen):
-    """网络/超时/4xx 抛 requests.RequestException，应降级。"""
-    with patch.object(gen, "_call_api", side_effect=requests.ConnectionError("timeout")):
+def test_generate_falls_back_on_mmx_error(gen):
+    """mmx CLI 抛 MmxError（auth/quota/timeout/parse/...），应降级。"""
+    def fake_run(cmd, **kwargs):
+        raise MmxError("mmx CLI auth failure: invalid api key")
+    with patch("src.minimax_cli.runner.subprocess.run", side_effect=fake_run):
         result = gen.generate_with_fallback(prompt="x", filename="x.png")
     assert result.used_fallback is True
     content = result.path.read_text()
     assert "图片未生成" in content
-    assert "timeout" in content  # 错误信息透出
+    assert "auth failure" in content  # 错误信息透出
 
 
-def test_generate_falls_back_on_http_500(gen):
-    """API 返回 500 错误时降级。"""
-    with patch.object(
-        gen, "_call_api",
-        side_effect=ImageGenError("HTTP 500: internal server error")
-    ):
+def test_generate_falls_back_on_nonzero_exit(gen):
+    """mmx exit 非 0（已被 classify_proc 转 MmXUnexpectedError），应降级。"""
+    def fake_run(cmd, **kwargs):
+        # 让 runner 正常返回，但 classify_proc 会把它转成 MmXUnexpectedError
+        return _completed(returncode=1, stderr="boom")
+    with patch("src.minimax_cli.runner.subprocess.run", side_effect=fake_run):
         result = gen.generate_with_fallback(prompt="x", filename="x.png")
     assert result.used_fallback is True
 
 
-# ---- _call_api 端点 ----
+# ---- _call_api 命令行参数 ----
 
-def test_call_api_uses_correct_url(gen, monkeypatch):
-    """端点必须是 {base_url}/image_generation（按官方 demo）。"""
+def test_call_api_uses_mmx_image_generate(gen):
+    """必须使用 mmx image generate 子命令。"""
     captured = {}
 
-    def fake_post(url, **kwargs):
-        captured["url"] = url
-        r = MagicMock = type("R", (), {})()
-        r.status_code = 200
-        r.text = '{"data": {"image_base64": ["aGVsbG8="]}}'
-        r.json = lambda: {"data": {"image_base64": ["aGVsbG8="]}}
-        return r
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return _completed(stdout="aGVsbG8=")
 
-    with patch("src.image_gen.generator.requests.post", side_effect=fake_post):
+    with patch("src.minimax_cli.runner.subprocess.run", side_effect=fake_run):
         gen.generate("x", "x.png", aspect_ratio="1:1")
-    assert captured["url"] == "https://api.minimaxi.com/v1/image_generation"
+    cmd = captured["cmd"]
+    assert cmd[0] == "mmx"
+    assert cmd[1] == "image"
+    assert cmd[2] == "generate"
 
 
-def test_call_api_sends_correct_payload(gen, monkeypatch):
-    """payload 必须含 model, prompt, aspect_ratio, response_format='base64'。"""
+def test_call_api_sends_correct_args(gen):
+    """必须传入 --prompt, --aspect-ratio, --output-format base64。"""
     captured = {}
 
-    def fake_post(url, **kwargs):
-        captured["json"] = kwargs.get("json")
-        r = type("R", (), {})()
-        r.status_code = 200
-        r.text = '{"data": {"image_base64": ["aGVsbG8="]}}'
-        r.json = lambda: {"data": {"image_base64": ["aGVsbG8="]}}
-        return r
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return _completed(stdout="aGVsbG8=")
 
-    with patch("src.image_gen.generator.requests.post", side_effect=fake_post):
+    with patch("src.minimax_cli.runner.subprocess.run", side_effect=fake_run):
         gen.generate("cat on sofa", "x.png", aspect_ratio="3:4")
-    assert captured["json"]["model"] == "image-01"
-    assert captured["json"]["prompt"] == "cat on sofa"
-    assert captured["json"]["aspect_ratio"] == "3:4"
-    assert captured["json"]["response_format"] == "base64"
+    cmd = captured["cmd"]
+
+    def _arg(flag):
+        i = cmd.index(flag)
+        return cmd[i + 1]
+
+    assert _arg("--prompt") == "cat on sofa"
+    assert _arg("--aspect-ratio") == "3:4"
+    assert _arg("--output-format") == "base64"
 
 
 # ---- path traversal 防御 ----
 
-def test_generate_strips_path_traversal(gen, monkeypatch):
+def test_generate_strips_path_traversal(gen):
     """filename 含 ../ 会被剥到 basename。"""
     fake_b64 = base64.b64encode(b"x").decode()
-    with patch.object(gen, "_call_api", return_value={"data": {"image_base64": [fake_b64]}}):
+
+    def fake_run(cmd, **kwargs):
+        return _completed(stdout=fake_b64)
+
+    with patch("src.minimax_cli.runner.subprocess.run", side_effect=fake_run):
         result = gen.generate(prompt="x", filename="../../etc/passwd")
     assert result.path.parent == gen.output_dir
     assert "etc" not in str(result.path)
