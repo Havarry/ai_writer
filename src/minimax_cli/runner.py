@@ -9,6 +9,7 @@ for exit-code → exception mapping.
 """
 import subprocess
 import re
+import time as _time
 from typing import Callable, List, Optional
 from src.minimax_cli.errors import (
     MmXNotInstalledError, MmXTimeoutError, MmXAuthError,
@@ -17,6 +18,10 @@ from src.minimax_cli.errors import (
 
 
 _AUTH_RE = re.compile(r"(auth|unauthorized|401|403|api.?key)", re.IGNORECASE)
+
+
+# Exceptions eligible for retry (transient failures only)
+_RETRYABLE_EXCEPTIONS = (MmXTimeoutError,)
 
 
 def _default_runner(cmd: List[str], timeout: int) -> "subprocess.CompletedProcess":
@@ -62,3 +67,30 @@ def classify_proc(
         raise MmXAuthError(stderr=stderr)
 
     raise MmXUnexpectedError(returncode=proc.returncode, stderr=stderr)
+
+
+def retry_mmx(callable, max_retries: int = 2, initial_delay: float = 2.0):
+    """Retry a callable on transient MmXError subclasses with exponential backoff.
+
+    Only MmXTimeoutError triggers retry. Other MmXError subclasses
+    (auth/parse/unexpected/not-installed) propagate immediately — they
+    don't recover with retry.
+
+    Args:
+        callable: zero-arg function returning whatever mmx would return
+        max_retries: number of additional attempts after the first (0 = no retry)
+        initial_delay: seconds before first retry; doubles each attempt
+
+    Returns the callable's result. Raises the last exception if all retries fail.
+    """
+    delay = initial_delay
+    last_exc = None
+    for attempt in range(max_retries + 1):
+        try:
+            return callable()
+        except _RETRYABLE_EXCEPTIONS as e:
+            last_exc = e
+            if attempt < max_retries:
+                _time.sleep(delay)
+                delay *= 2
+    raise last_exc

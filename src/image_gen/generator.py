@@ -14,11 +14,13 @@ Real mmx 1.0.19 behavior (verified by probe):
 Strategy: pass `--out <absolute_path>` so mmx writes the image to our output_dir.
 Then verify file exists and has non-zero size.
 """
+import hashlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
-from src.minimax_cli.runner import _default_runner, classify_proc
+from src.minimax_cli.runner import _default_runner, classify_proc, retry_mmx
 from src.minimax_cli.vision import _parse_vision_response
 from src.utils.config import project_root
 
@@ -35,17 +37,37 @@ class ImageResult:
     image_b64: str = ""  # debug — first 50 bytes of file (not base64)
 
 
+def _cache_key(prompt: str, aspect_ratio: str) -> str:
+    """sha256(prompt + aspect)[:16]; deterministic, collision-resistant for short inputs."""
+    return hashlib.sha256(f"{prompt}{aspect_ratio}".encode()).hexdigest()[:16]
+
+
+def _cache_path(cache_dir: Path, key: str) -> Path:
+    return cache_dir / f"{key}.jpg"
+
+
 class ImageGenerator:
     def __init__(
         self,
         runner: Callable = _default_runner,
         output_dir: Optional[Path] = None,
         timeout: int = 60,
+        cache_dir: Optional[Path] = None,
     ):
         self.runner = runner
         self.output_dir = output_dir or (project_root() / "output" / "images")
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.timeout = timeout
+        # Image cache (opt-in via MINIMAX_IMAGE_CACHE=1)
+        self.cache_enabled = os.environ.get("MINIMAX_IMAGE_CACHE", "0") == "1"
+        if cache_dir is not None:
+            self.cache_dir = Path(cache_dir)
+        elif self.cache_enabled:
+            self.cache_dir = project_root() / "data" / "image_cache"
+        else:
+            self.cache_dir = None
+        if self.cache_dir:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
 
     def _call_api(self, prompt: str, aspect_ratio: str = "1:1", out_path: Optional[Path] = None) -> dict:
         """Call mmx image generate; pass --out so mmx writes the JPEG to out_path."""
@@ -69,13 +91,31 @@ class ImageGenerator:
         filename: str,
         aspect_ratio: str = "1:1",
     ) -> ImageResult:
-        """Generate a single image via mmx CLI. mmx writes JPEG to output_dir/filename."""
+        """Generate a single image via mmx CLI. Uses cache when MINIMAX_IMAGE_CACHE=1."""
         safe_name = Path(filename).name
         path = self.output_dir / safe_name
+
+        # Check cache (when enabled)
+        if self.cache_enabled and self.cache_dir:
+            cache_file = _cache_path(self.cache_dir, _cache_key(prompt, aspect_ratio))
+            if cache_file.exists() and cache_file.stat().st_size > 0:
+                path.write_bytes(cache_file.read_bytes())
+                head = path.read_bytes()[:50]
+                return ImageResult(
+                    path=path, url="", used_fallback=False,
+                    image_b64=head.decode("latin-1"),
+                )
+
+        # Generate
         self._call_api(prompt, aspect_ratio=aspect_ratio, out_path=path)
         if not path.exists() or path.stat().st_size == 0:
             raise ImageGenError(f"mmx CLI did not produce image at {path}")
-        # debug: first 50 bytes as latin-1 str (binary safe)
+
+        # Write to cache (when enabled)
+        if self.cache_enabled and self.cache_dir:
+            cache_file = _cache_path(self.cache_dir, _cache_key(prompt, aspect_ratio))
+            cache_file.write_bytes(path.read_bytes())
+
         head = path.read_bytes()[:50]
         return ImageResult(path=path, url="", used_fallback=False, image_b64=head.decode("latin-1"))
 
@@ -86,7 +126,10 @@ class ImageGenerator:
         aspect_ratio: str = "1:1",
     ) -> ImageResult:
         try:
-            return self.generate(prompt, filename, aspect_ratio=aspect_ratio)
+            return retry_mmx(
+                lambda: self.generate(prompt, filename, aspect_ratio=aspect_ratio),
+                max_retries=2, initial_delay=2.0,
+            )
         except Exception as e:
             safe_name = Path(filename).name
             path = self.output_dir / safe_name
