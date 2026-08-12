@@ -47,6 +47,8 @@ def parse_args():
                    help="允许 curator 选择最近 60 天内已用过的 seed（默认会排除）")
     p.add_argument("--with-audio", action="store_true",
                    help="给 xiaohongshu/douyin 生成 MP3 音频伴随（mmx speech synthesize）")
+    p.add_argument("--use-image-cache", action="store_true",
+                   help="启用 image 缓存 (env: MINIMAX_IMAGE_CACHE=1) — 相同 prompt+aspect 直接复用")
     return p.parse_args()
 
 
@@ -58,7 +60,7 @@ def main():
     print(f"参数: platforms={args.platforms or 'all'}, "
           f"no_images={args.no_images}, no_review={args.no_review}, "
           f"dry_run={args.dry_run}, seed_id={args.seed_id}, "
-          f"with_audio={args.with_audio}")
+          f"with_audio={args.with_audio}, use_image_cache={args.use_image_cache}")
     print()
 
     from src.pipeline import run_pipeline
@@ -74,6 +76,7 @@ def main():
         seed_id=args.seed_id,
         allow_repeat_seed=args.allow_repeat_seed,
         with_audio=args.with_audio,
+        use_image_cache=args.use_image_cache,
     )
 
     print()
