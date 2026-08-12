@@ -1,6 +1,7 @@
-"""Kimi/M3 预审器：对 5 平台内容跑 4 项并行预审，输出 JSON 报告。
+"""Kimi 预审器：对 5 平台内容跑 4 项并行预审，输出 JSON 报告。
 
-预审代理：默认 Kimi CLI（用户本机），额度耗尽时自动 fallback 到 MiniMax M3。
+预审代理：Kimi CLI（用户本机）。失败仅跳过单次检查，无 M3 兜底
+（mmx CLI Token Plan 不再有 quota fallback 语义）。
 """
 import datetime
 import json
