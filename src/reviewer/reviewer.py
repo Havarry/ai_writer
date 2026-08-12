@@ -20,25 +20,6 @@ def _load_prompt(name: str) -> str:
     return p.read_text(encoding="utf-8")
 
 
-_KIMI_QUOTA_ERRORS = (
-    "failed to run prompt: provider",
-    "rate limit",
-    "quota",
-    "insufficient balance",
-    "exceeded your current quota",
-    "billing",
-    "payment required",
-    "429",
-    "402",
-)
-
-
-def _is_kimi_quota_error(reason: str) -> bool:
-    """检测 Kimi 是否额度耗尽 / 被限流。"""
-    if not reason:
-        return False
-    r = reason.lower()
-    return any(sig in r for sig in _KIMI_QUOTA_ERRORS)
 
 
 @dataclass
@@ -89,8 +70,6 @@ class Reviewer:
             "fact_check": _load_prompt("fact_check.txt"),
             "format_check": _load_prompt("format_check.txt"),
         }
-        # 标志：本次 review 期间如果 Kimi 报配额错，所有后续检查走 M3
-        self._kimi_disabled = False
 
     def _format_prompt(self, name: str, content: str, **kwargs) -> str:
         template = self.prompts[name]
@@ -108,51 +87,13 @@ class Reviewer:
             )
         return template.format(content=content)
 
-    def _ask_m3(self, prompt: str) -> dict:
-        """用 MiniMax M3 做预审（Kimi 不可用时的 fallback）。"""
-        if self.m3 is None:
-            self.m3 = MinimaxClient()
-        try:
-            r = self.m3.complete(
-                system="你是中文内容预审员，按 prompt 要求严格返回 JSON。",
-                user=prompt,
-                max_tokens=1500,
-                temperature=0.1,
-            )
-        except Exception as e:
-            return {
-                "pass": True, "issues": [],
-                "reason": f"M3 也失败：{type(e).__name__}: {str(e)[:100]}",
-            }
-        # 解析 M3 返回的 JSON（可能含 ```json ... ``` fence）
-        text = r.text.strip()
-        from src.writer.platforms.base import _parse_json_response
-        try:
-            return _parse_json_response(text)
-        except Exception as e:
-            return {
-                "pass": True, "issues": [],
-                "reason": f"M3 返回无法解析：{text[:80]}",
-            }
-
     def _safe_check(self, name: str, content: str, **kwargs) -> dict:
-        """单次预审：先 Kimi，失败/Kimi 配额错 → 切 M3。"""
-        # 已经被本次 review 标记 Kimi 不可用
-        if self._kimi_disabled:
-            prompt = self._format_prompt(name, content, **kwargs)
-            return self._ask_m3(prompt)
-
-        # 先 Kimi
+        """单次预审：调 Kimi。失败仅跳过本次检查，不做 M3 兜底（mmx CLI 不再有 quota fallback 语义）。"""
         try:
             prompt = self._format_prompt(name, content, **kwargs)
             return self.kimi.check(prompt=prompt)
         except Exception as e:
             reason = str(e)
-            if _is_kimi_quota_error(reason):
-                # 整个 review 期间切到 M3
-                self._kimi_disabled = True
-                return self._ask_m3(self._format_prompt(name, content, **kwargs))
-            # 临时错误（timeout / network）只跳过本次
             return {"pass": True, "issues": [], "reason": f"未审：{reason[:120]}"}
 
     def _review_one_platform(
@@ -205,9 +146,6 @@ class Reviewer:
             report.platforms[platform] = self._review_one_platform(
                 platform, content, seed
             )
-            # 一旦 Kimi 失败 + M3 接手成功，下次 platform 直接走 M3
-            if self._kimi_disabled:
-                print(f"  [info] Kimi 不可用，本平台及后续已切到 M3 fallback")
         self._save_report(report)
         return report
 
