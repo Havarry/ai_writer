@@ -73,22 +73,32 @@ def test_default_runner_forwards_args():
         "src.minimax_cli.runner.subprocess.run", return_value=fake
     ) as mock_run:
         result = _default_runner(["mmx", "text", "chat"], timeout=15)
-        mock_run.assert_called_once_with(
-            ["mmx", "text", "chat"], capture_output=True, text=True, timeout=15
-        )
+        mock_run.assert_called_once()
+        args, kwargs = mock_run.call_args
+        assert list(args[0]) == ["mmx", "text", "chat"]
+        assert kwargs.get("capture_output") is True
+        assert kwargs.get("text") is True
+        assert kwargs.get("timeout") == 15
+        assert isinstance(kwargs.get("env"), dict)  # env kwarg added (filtered)
         assert result is fake
 
 
 def test_default_runner_does_not_inject_env():
-    """Runner must NOT inject MINIMAX_API_KEY; mmx reads ~/.mmx/config.json itself."""
+    """Runner must NOT pass MINIMAX_* env vars; mmx reads ~/.mmx/config.json itself."""
     fake = _fake_proc(returncode=0, stdout="ok")
-    with patch(
-        "src.minimax_cli.runner.subprocess.run", return_value=fake
-    ) as mock_run:
-        _default_runner(["mmx"], timeout=30)
-        call_kwargs = mock_run.call_args.kwargs
-        # env= must NOT be passed (or if passed, must be None)
-        assert call_kwargs.get("env") is None
+    with patch.dict("os.environ", {"MINIMAX_API_KEY": "sk-leaked", "MINIMAX_BASE_URL": "https://api.minimaxi.com/v1", "OTHER_VAR": "keep"}, clear=False):
+        with patch(
+            "src.minimax_cli.runner.subprocess.run", return_value=fake
+        ) as mock_run:
+            _default_runner(["mmx"], timeout=30)
+            call_kwargs = mock_run.call_args.kwargs
+            env = call_kwargs.get("env")
+            assert env is not None
+            # MINIMAX_* must be filtered
+            assert "MINIMAX_API_KEY" not in env
+            assert "MINIMAX_BASE_URL" not in env
+            # Other env vars preserved
+            assert env.get("OTHER_VAR") == "keep"
 
 
 # --- regression test: MinimaxClient public API preserved ---
@@ -120,8 +130,9 @@ def test_minimax_client_complete_uses_runner():
     assert captured["cmd"][1] == "text"
     assert captured["cmd"][2] == "chat"
     assert "--system" in captured["cmd"]
-    assert "--user" in captured["cmd"]
-    assert "--json" in captured["cmd"]
+    assert "--message" in captured["cmd"]
+    assert "--output" in captured["cmd"]
+    assert captured["cmd"][captured["cmd"].index("--output") + 1] == "json"
     assert captured["timeout"] == 30
 
     assert result.text == "hi"

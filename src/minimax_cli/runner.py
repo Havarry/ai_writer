@@ -22,15 +22,23 @@ _AUTH_RE = re.compile(r"(auth|unauthorized|401|403|api.?key)", re.IGNORECASE)
 def _default_runner(cmd: List[str], timeout: int) -> "subprocess.CompletedProcess":
     """Run mmx CLI via subprocess.run with timeout.
 
-    Does NOT inject env — mmx reads ~/.mmx/config.json itself; env
-    fallback is automatic if config is missing.
+    Filters out MINIMAX_* env vars so they don't override mmx CLI's own
+    ~/.mmx/config.json settings (otherwise MINIMAX_BASE_URL=/v1 from .env
+    makes mmx CLI hit https://api.minimaxi.com/v1/... which 404s — the
+    legacy HTTP API path, not the CLI's MiniMax Messages API path).
     """
+    import os
+    filtered_env = {
+        k: v for k, v in os.environ.items()
+        if not k.startswith("MINIMAX_")
+    }
     try:
         return subprocess.run(
             cmd,
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=filtered_env,
         )
     except subprocess.TimeoutExpired as e:
         raise MmXTimeoutError(timeout=timeout, cmd=cmd) from e

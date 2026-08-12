@@ -30,12 +30,22 @@ def _fake_proc(returncode=0, stdout="", stderr=""):
 
 
 def _ok_proc(text="hi", prompt_tokens=10, completion_tokens=20):
+    """Build a fake successful mmx text chat response.
+
+    Real mmx 1.0.19 schema (Anthropic Messages-compatible):
+    text lives in content[0].text.
+    """
     import json as _json
     return _fake_proc(
         returncode=0,
         stdout=_json.dumps({
-            "text": text,
+            "id": "fake",
+            "type": "message",
+            "role": "assistant",
+            "model": "MiniMax-M3",
+            "content": [{"type": "text", "text": text}],
             "usage": {"input_tokens": prompt_tokens, "output_tokens": completion_tokens},
+            "stop_reason": "end_turn",
         }),
         stderr="",
     )
@@ -84,7 +94,7 @@ def test_complete_returns_text():
 
 
 def test_complete_forwards_args_to_runner():
-    """complete() must pass system/user/max-tokens/temperature/--json to mmx CLI."""
+    """complete() must pass system/message/max-tokens/temperature/--output json to mmx CLI."""
     captured = {}
     def fake_runner(cmd, timeout):
         captured["cmd"] = cmd
@@ -94,17 +104,17 @@ def test_complete_forwards_args_to_runner():
     client.complete(system="sys", user="usr", max_tokens=100, temperature=0.3)
     assert captured["cmd"][:3] == ["mmx", "text", "chat"]
     assert "--system" in captured["cmd"] and captured["cmd"][captured["cmd"].index("--system") + 1] == "sys"
-    assert "--user" in captured["cmd"] and captured["cmd"][captured["cmd"].index("--user") + 1] == "usr"
+    assert "--message" in captured["cmd"] and captured["cmd"][captured["cmd"].index("--message") + 1] == "usr"
     assert "--max-tokens" in captured["cmd"] and captured["cmd"][captured["cmd"].index("--max-tokens") + 1] == "100"
     assert "--temperature" in captured["cmd"]
-    assert "--json" in captured["cmd"]
+    assert "--output" in captured["cmd"] and captured["cmd"][captured["cmd"].index("--output") + 1] == "json"
     assert captured["timeout"] == 30
 
 
 def test_complete_handles_missing_usage():
     """API 不返回 usage 时不崩，token 计数为 0。"""
     import json as _json
-    proc = _fake_proc(stdout=_json.dumps({"text": "hi"}), stderr="")
+    proc = _fake_proc(stdout=_json.dumps({"content": [{"type": "text", "text": "hi"}]}), stderr="")
     def fake_runner(cmd, timeout):
         return proc
     client = MinimaxClient(runner=fake_runner)

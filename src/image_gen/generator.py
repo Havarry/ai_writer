@@ -3,13 +3,22 @@
 Public API unchanged: ImageGenerator().generate(prompt, filename, aspect_ratio)
 returns an ImageResult; generate_with_fallback() preserves the SVG-placeholder
 fallback semantics so pipeline never breaks.
+
+Real mmx 1.0.19 behavior (verified by probe):
+- `mmx image generate --prompt ... --aspect-ratio ... --out <path>` writes the JPEG
+  directly to <path>. Stdout is just `{"saved": ["..."]}` metadata — no base64.
+- `--response-format base64` is silently ignored in 1.0.19 (CLI defaults to file save).
+- The HTTP 404 we got earlier was mmx trying to map --response-format to a server
+  param it didn't understand.
+
+Strategy: pass `--out <absolute_path>` so mmx writes the image to our output_dir.
+Then verify file exists and has non-zero size.
 """
-import base64
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 from src.minimax_cli.runner import _default_runner, classify_proc
-from src.minimax_cli.image import _parse_image_response
 from src.utils.config import project_root
 
 
@@ -20,9 +29,9 @@ class ImageGenError(ValueError):
 @dataclass
 class ImageResult:
     path: Path
-    url: str  # legacy field; base64 mode leaves empty
+    url: str  # legacy field; unused
     used_fallback: bool = False
-    image_b64: str = ""  # debug
+    image_b64: str = ""  # debug — first 50 bytes of file (not base64)
 
 
 class ImageGenerator:
@@ -37,21 +46,21 @@ class ImageGenerator:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.timeout = timeout
 
-    def _call_api(self, prompt: str, aspect_ratio: str = "1:1") -> dict:
-        """Call mmx image generate and parse stdout into {'b64': '...'}."""
+    def _call_api(self, prompt: str, aspect_ratio: str = "1:1", out_path: Optional[Path] = None) -> dict:
+        """Call mmx image generate; pass --out so mmx writes the JPEG to out_path."""
         cmd = [
             "mmx", "image", "generate",
             "--prompt", prompt,
             "--aspect-ratio", aspect_ratio,
-            "--output-format", "base64",
+            "--out", str(out_path),
         ]
         proc = self.runner(cmd, timeout=self.timeout)
         classify_proc(proc, cmd=cmd)  # raises MmXError on failure
-        return _parse_image_response(proc)
-
-    @staticmethod
-    def _save_b64(b64: str, path: Path) -> None:
-        path.write_bytes(base64.b64decode(b64))
+        # stdout is JSON like {"saved": ["..."]} — not used; verify file instead
+        try:
+            return json.loads(proc.stdout or "{}")
+        except json.JSONDecodeError:
+            return {}
 
     def generate(
         self,
@@ -59,13 +68,15 @@ class ImageGenerator:
         filename: str,
         aspect_ratio: str = "1:1",
     ) -> ImageResult:
-        """Generate a single image via mmx CLI."""
+        """Generate a single image via mmx CLI. mmx writes JPEG to output_dir/filename."""
         safe_name = Path(filename).name
         path = self.output_dir / safe_name
-        data = self._call_api(prompt, aspect_ratio=aspect_ratio)
-        b64 = data["b64"]
-        self._save_b64(b64, path)
-        return ImageResult(path=path, url="", used_fallback=False, image_b64=b64[:50])
+        self._call_api(prompt, aspect_ratio=aspect_ratio, out_path=path)
+        if not path.exists() or path.stat().st_size == 0:
+            raise ImageGenError(f"mmx CLI did not produce image at {path}")
+        # debug: first 50 bytes as latin-1 str (binary safe)
+        head = path.read_bytes()[:50]
+        return ImageResult(path=path, url="", used_fallback=False, image_b64=head.decode("latin-1"))
 
     def generate_with_fallback(
         self,

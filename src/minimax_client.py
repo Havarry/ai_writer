@@ -36,10 +36,10 @@ class MinimaxClient:
         cmd = [
             "mmx", "text", "chat",
             "--system", system,
-            "--user", user,
+            "--message", user,
             "--max-tokens", str(max_tokens),
             "--temperature", str(temperature),
-            "--json",
+            "--output", "json",
         ]
         proc = self.runner(cmd, timeout=self.timeout)
         classify_proc(proc, cmd=cmd)  # raises MmXError subclass on failure
