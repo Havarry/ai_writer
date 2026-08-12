@@ -196,4 +196,13 @@ def polish_all_batched(contents: Dict) -> Dict:
                 contents[p].body = new_body
     except Exception:
         return polish_all(contents)
+    # 写入 telemetry meta（与 polish_all 保持一致；batched 不跟踪 per-phrase）
+    for p in platforms:
+        if p in contents and isinstance(contents[p].meta, dict):
+            if "de_ai_polish" not in contents[p].meta:
+                contents[p].meta["de_ai_polish"] = {
+                    "removed_phrases": [],  # batched 不跟踪 per-phrase
+                    "used_fallback": False,
+                    "fuzzy_hits": [],
+                }
     return contents

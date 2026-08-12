@@ -71,3 +71,14 @@ def test_polish_all_batched_falls_back_to_per_platform_on_failure():
             polish_all_batched(contents)
     # Verify per-platform fallback was called
     assert mock_per_platform.called
+
+
+def test_polish_all_batched_writes_meta():
+    """polish_all_batched must write meta['de_ai_polish'] like polish_all does."""
+    contents = {"wechat": _pc("wechat", "李白是诗人。")}  # no AI phrases → unchanged
+    with patch("src.writer.de_ai_polish.MinimaxClient") as mock_cls:
+        mock_cls.return_value.complete.return_value = MagicMock(text=json.dumps({
+            "polished": {"wechat": "李白是诗人。"}
+        }))
+        polish_all_batched(contents)
+    assert "de_ai_polish" in contents["wechat"].meta
