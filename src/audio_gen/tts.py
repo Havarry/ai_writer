@@ -32,7 +32,7 @@ class TTSGenerator:
         self.default_voice = (
             default_voice
             or os.environ.get("MINIMAX_VOICE_DEFAULT")
-            or "English_expressive_narrator"
+            or "Chinese_expressive_narrator"
         )
 
     def synthesize(
