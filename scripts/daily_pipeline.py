@@ -45,6 +45,8 @@ def parse_args():
     p.add_argument("--seed-id", default=None, help="强制使用指定 seed_id（不 curator 选）")
     p.add_argument("--allow-repeat-seed", action="store_true",
                    help="允许 curator 选择最近 60 天内已用过的 seed（默认会排除）")
+    p.add_argument("--with-audio", action="store_true",
+                   help="给 xiaohongshu/douyin 生成 MP3 音频伴随（mmx speech synthesize）")
     return p.parse_args()
 
 
@@ -55,7 +57,8 @@ def main():
     print(f"日期: {date_str}")
     print(f"参数: platforms={args.platforms or 'all'}, "
           f"no_images={args.no_images}, no_review={args.no_review}, "
-          f"dry_run={args.dry_run}, seed_id={args.seed_id}")
+          f"dry_run={args.dry_run}, seed_id={args.seed_id}, "
+          f"with_audio={args.with_audio}")
     print()
 
     from src.pipeline import run_pipeline
@@ -70,6 +73,7 @@ def main():
         dry_run=args.dry_run,
         seed_id=args.seed_id,
         allow_repeat_seed=args.allow_repeat_seed,
+        with_audio=args.with_audio,
     )
 
     print()

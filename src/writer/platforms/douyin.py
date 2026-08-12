@@ -6,6 +6,8 @@ from src.writer.platforms.base import (
 )
 from src.knowledge_base.models import Seed
 from src.minimax_client import MinimaxClient
+from src.utils.config import project_root
+from src.utils.incident_log import log_incident
 
 
 PROMPT_PATH = BasePlatformAdapter.prompt_path("douyin.yaml")
@@ -44,13 +46,16 @@ class DouyinAdapter(BasePlatformAdapter):
         audio_path = None
         if self.with_audio and data.get("body"):
             try:
+                import datetime
                 from src.audio_gen.tts import TTSGenerator
-                tts = TTSGenerator()
+                date_str = datetime.date.today().isoformat()
+                audio_dir = project_root() / "output" / date_str / "images"
+                audio_dir.mkdir(parents=True, exist_ok=True)
+                tts = TTSGenerator(output_dir=audio_dir)
                 audio_filename = f"{self.platform}_audio.mp3"
                 speech_result = tts.synthesize(data["body"], audio_filename)
                 audio_path = speech_result.saved_path
             except Exception as e:
-                from src.utils.incident_log import log_incident
                 log_incident("speech", f"{type(e).__name__}: {e}", final_state="failed", exc=e)
         return PlatformContent(
             platform=self.platform,
