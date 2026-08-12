@@ -87,6 +87,93 @@ def _ensure_seeds(min_count: int = 10) -> List[Seed]:
     return seeds
 
 
+def _generate_all_images(contents, out_dir, max_workers: int = 4):
+    """Generate all platform images in parallel; return {platform: [ImageResult]}.
+
+    Uses ThreadPoolExecutor with 4 workers (chosen to balance speed vs mmx CLI rate limits).
+    Failed generations get a fallback ImageResult so markdown writer doesn't crash.
+
+    Side effects: writes `image_status` (list of {generated, prompt, [vision_check]})
+    into each content.meta so the markdown writer can render the
+    "## ⚠️ 配图生成报告" section. Opt-in vision soft-warn (ENABLE_VISION_CHECK=1)
+    is preserved here so existing behavior is unchanged.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from src.image_gen.generator import ImageResult
+
+    aspect_map = {
+        "wechat": "16:9", "xiaohongshu": "3:4",
+        "toutiao": "3:2", "zhihu": "3:2", "douyin": "9:16",
+    }
+    tasks = []
+    for p, content in contents.items():
+        aspect = aspect_map.get(p, "1:1")
+        for i, prompt in enumerate(content.image_prompts):
+            filename = f"{p}_{i+1}.png"
+            tasks.append((p, filename, prompt, aspect))
+
+    results = {p: [] for p in contents.keys()}
+    fallbacks = {p: [] for p in contents.keys()}
+    if not tasks:
+        return results
+
+    gen = ImageGenerator(output_dir=out_dir)
+    image_status: dict = {}
+    vision_enabled = os.environ.get("ENABLE_VISION_CHECK", "0") == "1"
+
+    def _gen_one(p, filename, prompt, aspect):
+        meta = {"generated": False, "prompt": prompt}
+        try:
+            result = gen.generate_with_fallback(
+                prompt, filename, aspect_ratio=aspect,
+            )
+            meta["generated"] = not result.used_fallback
+            if not result.used_fallback and vision_enabled:
+                description = gen.describe_image(result.path, prompt)
+                if description:
+                    if _vision_heuristic_match(prompt, description):
+                        meta["vision_check"] = "match"
+                    else:
+                        meta["vision_check"] = "mismatch"
+                        log_incident(
+                            "vision_check",
+                            f"image {filename}: prompt='{prompt[:60]}' vs vision='{description[:80]}'",
+                            final_state="warning",
+                        )
+                    meta["vision_description"] = description
+            return p, filename, result, meta
+        except Exception as e:
+            log_incident(f"image_{filename}", f"{type(e).__name__}: {e}", final_state="failed", exc=e)
+            fallback = ImageResult(path=out_dir / filename, url="", used_fallback=True, image_b64="")
+            return p, filename, fallback, meta
+
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        futures = [
+            ex.submit(_gen_one, p, filename, prompt, aspect)
+            for (p, filename, prompt, aspect) in tasks
+        ]
+        for fut in futures:
+            p, filename, result, status_meta = fut.result()
+            bucket = fallbacks if result.used_fallback else results
+            bucket[p].append(result)
+            image_status[filename] = status_meta
+
+    # 成功的在前，失败的 fallback 在后（保持 markdown 渲染顺序稳定）
+    for p in results:
+        results[p].extend(fallbacks[p])
+
+    # 把每平台 image_status 写到 meta（markdown writer 依赖此字段渲染 fallback 报告）
+    for p, content in contents.items():
+        if not hasattr(content, "meta") or not isinstance(content.meta, dict):
+            continue
+        content.meta["image_status"] = [
+            image_status.get(f"{p}_{i+1}.png", {"generated": False})
+            for i in range(len(content.image_prompts))
+        ]
+
+    return results
+
+
 def _save_article_record(
     date_str: str,
     seed: Seed,
@@ -132,6 +219,7 @@ def run_pipeline(
     seed_id: Optional[str] = None,
     allow_repeat_seed: bool = False,
     with_audio: bool = False,
+    use_image_cache: bool = False,
 ) -> dict:
     """跑一次完整 pipeline。每步 try/except 包裹，失败 log + 降级/返回错误 dict。
 
@@ -144,11 +232,14 @@ def run_pipeline(
         seed_id: 强制使用指定 seed（不 curator 选）
         allow_repeat_seed: 允许 curator 选择最近 60 天内已用过的 seed
         with_audio: 给 xiaohongshu/douyin 生成 MP3 音频伴随（mmx speech synthesize）
+        use_image_cache: 启用 image 缓存（env MINIMAX_IMAGE_CACHE=1）— 相同 prompt+aspect 直接复用
     """
     if date_str is None:
         date_str = datetime.date.today().isoformat()
     if platforms is None:
         platforms = list(ADAPTERS.keys())
+    if use_image_cache:
+        os.environ["MINIMAX_IMAGE_CACHE"] = "1"
 
     # 1. DB 初始化（失败就让 pipeline 退）
     try:
@@ -235,82 +326,20 @@ def run_pipeline(
             log_incident("reviewer", str(e), final_state="failed")
 
     # 8. 配图（5 平台共 13 张）— 可跳过
-    image_status = {}  # {filename: {generated: bool, prompt: str}}
     if no_images:
         # 跳过：标记全部为占位
         for p, content in contents.items():
-            for i in range(len(content.image_prompts)):
-                filename = f"{p}_{i+1}.png"
-                image_status[filename] = {"generated": False, "prompt": "SKIPPED"}
+            if not hasattr(content, "meta") or not isinstance(content.meta, dict):
+                continue
+            content.meta["image_status"] = [
+                {"generated": False, "prompt": "SKIPPED"}
+                for _ in range(len(content.image_prompts))
+            ]
     else:
         try:
-            gen = ImageGenerator(output_dir=out_dir / "images")
-            # 收集所有任务
-            tasks = []
-            for p, content in contents.items():
-                for i, prompt in enumerate(content.image_prompts):
-                    filename = f"{p}_{i+1}.png"
-                    aspect = {
-                        "wechat": "16:9",
-                        "xiaohongshu": "3:4",
-                        "toutiao": "3:2",
-                        "zhihu": "3:2",
-                        "douyin": "9:16",
-                    }.get(p, "1:1")
-                    tasks.append((p, i, filename, prompt, aspect))
-
-            # 并发执行（max_workers=4，避免触发限流）
-            from concurrent.futures import ThreadPoolExecutor, as_completed
-
-            def _gen_one(p, i, filename, prompt, aspect):
-                try:
-                    result = gen.generate_with_fallback(
-                        prompt=prompt,
-                        filename=filename,
-                        aspect_ratio=aspect,
-                    )
-                    meta = {
-                        "generated": not result.used_fallback,
-                        "prompt": prompt,
-                    }
-                    # NEW: vision soft-warn (opt-in)
-                    if (
-                        not result.used_fallback
-                        and os.environ.get("ENABLE_VISION_CHECK", "0") == "1"
-                    ):
-                        description = gen.describe_image(result.path, prompt)
-                        if description:
-                            if _vision_heuristic_match(prompt, description):
-                                meta["vision_check"] = "match"
-                            else:
-                                meta["vision_check"] = "mismatch"
-                                log_incident(
-                                    "vision_check",
-                                    f"image {filename}: prompt='{prompt[:60]}' vs vision='{description[:80]}'",
-                                    final_state="warning",
-                                )
-                            meta["vision_description"] = description
-                    return filename, meta
-                except Exception as e:
-                    log_incident(f"image_{p}_{i+1}", str(e), final_state="failed")
-                    return filename, {"generated": False, "prompt": prompt}
-
-            with ThreadPoolExecutor(max_workers=4) as ex:
-                futures = [ex.submit(_gen_one, *t) for t in tasks]
-                for f in as_completed(futures):
-                    fname, status = f.result()
-                    image_status[fname] = status
-
-            # 把每平台图状态写到 meta
-            for p, content in contents.items():
-                if not hasattr(content, "meta") or not isinstance(content.meta, dict):
-                    continue
-                content.meta["image_status"] = [
-                    image_status.get(f"{p}_{i+1}.png", {"generated": False})
-                    for i in range(len(content.image_prompts))
-                ]
+            _generate_all_images(contents, out_dir=out_dir / "images")
         except Exception as e:
-            log_incident("image_gen", str(e), final_state="failed")
+            log_incident("image_gen", f"{type(e).__name__}: {e}", final_state="failed")
 
     # 9. 写 markdown（图片状态已写入 meta）
     for p, content in contents.items():
