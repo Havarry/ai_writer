@@ -89,3 +89,42 @@ def test_default_runner_does_not_inject_env():
         call_kwargs = mock_run.call_args.kwargs
         # env= must NOT be passed (or if passed, must be None)
         assert call_kwargs.get("env") is None
+
+
+# --- regression test: MinimaxClient public API preserved ---
+
+
+def test_minimax_client_complete_uses_runner():
+    """MinimaxClient.complete must delegate to self.runner and return CompletionResult."""
+    import json as _json
+    from src.minimax_client import MinimaxClient
+
+    fake_proc = MagicMock(spec=subprocess.CompletedProcess)
+    fake_proc.returncode = 0
+    fake_proc.stdout = _json.dumps({
+        "text": "hi",
+        "usage": {"input_tokens": 1, "output_tokens": 2},
+    })
+    fake_proc.stderr = ""
+
+    captured = {}
+    def fake_runner(cmd, timeout):
+        captured["cmd"] = cmd
+        captured["timeout"] = timeout
+        return fake_proc
+
+    client = MinimaxClient(runner=fake_runner)
+    result = client.complete("sys", "usr", max_tokens=100, temperature=0.5)
+
+    assert captured["cmd"][0] == "mmx"
+    assert captured["cmd"][1] == "text"
+    assert captured["cmd"][2] == "chat"
+    assert "--system" in captured["cmd"]
+    assert "--user" in captured["cmd"]
+    assert "--json" in captured["cmd"]
+    assert captured["timeout"] == 30
+
+    assert result.text == "hi"
+    assert result.input_tokens == 1
+    assert result.output_tokens == 2
+    assert result.model == "MiniMax-M3"

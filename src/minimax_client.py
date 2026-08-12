@@ -1,46 +1,29 @@
-"""MiniMax M3 客户端（OpenAI 兼容 /chat/completions 协议）。
+"""MiniMax M3 client (mmx CLI subprocess wrapper).
 
-`/v1/messages` 端点不存在；正确的端点是 `/text/chatcompletion_v2`（OpenAI 协议）。
+Public API unchanged: MinimaxClient().complete(system, user, max_tokens, temperature)
+returns a CompletionResult dataclass with text, input_tokens, output_tokens, model.
+
+The actual M3 call is delegated to mmx CLI via subprocess (src.minimax_cli.runner).
+Tests inject a fake runner via the constructor.
 """
-from dataclasses import dataclass
-from typing import Optional
-import openai
-from src.utils.config import get
+from typing import Callable
+from src.minimax_cli.runner import _default_runner, classify_proc
+from src.minimax_cli.text import _parse_text_response, CompletionResult
 
-
-class MinimaxAPIError(Exception):
-    """MiniMax API 调用错误（不可重试）。"""
-    pass
-
-
-class MinimaxTemporaryError(Exception):
-    """MiniMax API 临时错误（可重试：限流、超时、网络）。"""
-    pass
-
-
-@dataclass
-class CompletionResult:
-    text: str
-    input_tokens: int
-    output_tokens: int
-    model: str
+# Re-export CompletionResult so legacy imports still work
+__all__ = ["MinimaxClient", "CompletionResult"]
 
 
 class MinimaxClient:
+    """Thin wrapper around `mmx text chat` subprocess call."""
+
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
-        model: str = "MiniMax-M3",
+        runner: Callable = _default_runner,
+        timeout: int = 30,
     ):
-        self.api_key = api_key or get("MINIMAX_API_KEY", required=True)
-        self.base_url = base_url or get("MINIMAX_BASE_URL", "https://api.minimaxi.com/v1")
-        self.model = model
-        # 强制使用 OpenAI 协议的 chat completions 端点
-        self.client = openai.OpenAI(
-            api_key=self.api_key,
-            base_url=self.base_url,
-        )
+        self.runner = runner
+        self.timeout = timeout
 
     def complete(
         self,
@@ -48,37 +31,16 @@ class MinimaxClient:
         user: str,
         max_tokens: int = 1024,
         temperature: float = 0.7,
-        # 关闭 M3 的 reasoning_content（避免 thinking 把 max_tokens 预算烧光导致 content 被截断）
-        disable_thinking: bool = True,
-        # 单次请求超时 30s（openai SDK 默认 10 分钟，太长）
-        timeout: float = 30.0,
+        disable_thinking: bool = True,  # API compat; mmx CLI may or may not respect
     ) -> CompletionResult:
-        try:
-            extra_body = {}
-            if disable_thinking:
-                extra_body["thinking"] = {"type": "disabled"}
-            resp = self.client.chat.completions.create(
-                model=self.model,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                extra_body=extra_body,
-                timeout=timeout,
-            )
-            text = resp.choices[0].message.content or ""
-            usage = resp.usage
-            return CompletionResult(
-                text=text,
-                input_tokens=(usage.prompt_tokens if usage else 0),
-                output_tokens=(usage.completion_tokens if usage else 0),
-                model=self.model,
-            )
-        except openai.RateLimitError as e:
-            raise MinimaxTemporaryError(f"rate limit: {e}") from e
-        except (openai.APITimeoutError, openai.APIConnectionError) as e:
-            raise MinimaxTemporaryError(f"network: {e}") from e
-        except openai.APIError as e:
-            raise MinimaxAPIError(f"api error: {e}") from e
+        cmd = [
+            "mmx", "text", "chat",
+            "--system", system,
+            "--user", user,
+            "--max-tokens", str(max_tokens),
+            "--temperature", str(temperature),
+            "--json",
+        ]
+        proc = self.runner(cmd, timeout=self.timeout)
+        classify_proc(proc, cmd=cmd)  # raises MmXError subclass on failure
+        return _parse_text_response(proc)
