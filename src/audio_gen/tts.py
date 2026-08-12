@@ -4,6 +4,7 @@ Public API: TTSGenerator(output_dir=...).synthesize(text, filename, voice=None) 
 Raises MmxError on subprocess failure (caller's try/except handles platform-level fallback).
 """
 import json
+import os
 from pathlib import Path
 from typing import Callable, Optional
 from src.minimax_cli.runner import _default_runner, classify_proc
@@ -20,14 +21,19 @@ class TTSGenerator:
         runner: Callable = _default_runner,
         output_dir: Optional[Path] = None,
         timeout: int = 60,
-        default_voice: str = "English_expressive_narrator",
+        default_voice: Optional[str] = None,
     ):
         from src.utils.config import project_root
         self.runner = runner
         self.output_dir = output_dir or (project_root() / "output" / "audio")
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.timeout = timeout
-        self.default_voice = default_voice
+        # Voice: explicit param > MINIMAX_VOICE_DEFAULT env > hardcoded default
+        self.default_voice = (
+            default_voice
+            or os.environ.get("MINIMAX_VOICE_DEFAULT")
+            or "English_expressive_narrator"
+        )
 
     def synthesize(
         self,

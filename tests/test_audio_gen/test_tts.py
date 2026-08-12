@@ -115,3 +115,23 @@ def test_synthesize_output_path_inside_output_dir(tts):
     with patch("src.minimax_cli.runner.subprocess.run", side_effect=_fake_mmx_writer()):
         result = tts.synthesize("x", filename="../../etc/passwd.mp3")
     assert Path(result.saved_path).parent == tts.output_dir
+
+
+def test_default_voice_reads_minimax_voice_default_env(monkeypatch, tmp_path):
+    """MINIMAX_VOICE_DEFAULT env var should override hardcoded default voice."""
+    monkeypatch.setenv("MINIMAX_VOICE_DEFAULT", "Chinese_expressive_narrator")
+    captured = {}
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        out_idx = cmd.index("--out")
+        Path(cmd[out_idx + 1]).write_bytes(b"x")
+        p = MagicMock(spec=subprocess.CompletedProcess)
+        p.returncode = 0
+        p.stdout = '{"saved": "' + cmd[out_idx + 1] + '"}'
+        p.stderr = ""
+        return p
+    tts = TTSGenerator(output_dir=tmp_path)
+    with patch("src.minimax_cli.runner.subprocess.run", side_effect=fake_run):
+        tts.synthesize("hi", filename="x.mp3")
+    voice_idx = captured["cmd"].index("--voice")
+    assert captured["cmd"][voice_idx + 1] == "Chinese_expressive_narrator"
