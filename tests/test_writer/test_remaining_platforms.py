@@ -116,6 +116,39 @@ def test_zhihu_validate_pass_when_in_range():
     assert result.ok, result.errors
 
 
+def test_zhihu_uses_m3_image_prompts_when_present():
+    sample = {
+        "title": "李白《静夜思》中的'床'到底是个什么东西？学术考据与历史探源",
+        "body": "正文" * 400,
+        "tags": ["李白"],
+        "image_prompts": ["现代国风插画：M3 写的完整插图提示词"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = ZhihuAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="学术")
+    assert content.image_prompts == ["现代国风插画：M3 写的完整插图提示词"]
+
+
+def test_zhihu_falls_back_to_guofeng_prompt():
+    sample = {
+        "title": "李白《静夜思》中的'床'到底是个什么东西？学术考据与历史探源",
+        "body": "正文" * 400,
+        "tags": ["李白"],
+    }
+    mock_resp = MagicMock(text=json.dumps(sample, ensure_ascii=False),
+                          usage=MagicMock(input_tokens=10, output_tokens=20))
+    adapter = ZhihuAdapter()
+    with patch.object(adapter.client, "complete", return_value=mock_resp):
+        content = adapter.render(make_seed(), tone="学术")
+    assert len(content.image_prompts) == 1
+    p = content.image_prompts[0]
+    assert "现代国风插画" in p
+    assert "无现代元素" in p
+    assert "1200x800" not in p  # 旧模板像素尺寸必须消失
+
+
 # ---- 抖音 ----
 def test_douyin_render():
     sample = {
