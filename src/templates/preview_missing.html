@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>__DATE_STR__ 未生成</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/preview.css">
+</head>
+<body>
+  <main class="preview-missing">
+    <h1>📭 __DATE_STR__ 还没有内容</h1>
+    <p>该日期没有生成任何 markdown 文件。</p>
+    <p>运行 <code>python scripts/daily_pipeline.py --date __DATE_STR__</code> 重新生成。</p>
+    <h2>最近 7 天</h2>
+    <ul class="date-list" id="recent-list"></ul>
+    <p id="empty-msg" style="display:none">(还没有任何日期)</p>
+    <a href="/preview">← 返回</a>
+  </main>
+  <script>
+    const recent = __RECENT__;
+    const list = document.getElementById('recent-list');
+    const empty = document.getElementById('empty-msg');
+    if (recent.length === 0) {
+      empty.style.display = 'block';
+    } else {
+      list.innerHTML = recent.map(d => `<li><a href="/preview/${d}">${d}</a></li>`).join('');
+    }
+  </script>
+</body>
+</html>

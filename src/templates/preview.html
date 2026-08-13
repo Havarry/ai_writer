@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>__DATE_STR__ 预览</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/preview.css">
+</head>
+<body>
+  <header>
+    <h1>📰 __DATE_STR__ 5 平台预览</h1>
+    <form method="get" action="/preview" class="date-picker">
+      <input type="date" name="date_str" value="__DATE_STR__">
+      <button>跳转</button>
+    </form>
+    <a href="/preview">← 返回日期选择器</a>
+  </header>
+  <main class="grid-5" id="grid"></main>
+  <script>
+    const platforms = __PLATFORMS__;
+    const platformNames = {wechat: "公众号", xiaohongshu: "小红书", toutiao: "头条", zhihu: "知乎", douyin: "抖音"};
+    function escape(s) { return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    Object.entries(platforms).forEach(([p, data]) => {
+      const card = document.createElement('section');
+      card.className = 'platform';
+      const reviewHtml = data.review ? `
+        <details>
+          <summary>Kimi 评分</summary>
+          <ul>${Object.entries(data.review).map(([k, v]) =>
+            `<li><strong>${escape(k)}</strong>: ${v.pass ? '✓' : '✗'} — ${escape(v.reason || '')}</li>`
+          ).join('')}</ul>
+        </details>
+      ` : '';
+      const audioHtml = data.audio_available ? `<audio controls src="/output/__DATE_STR__/images/${p}_audio.mp3"></audio>` : '';
+      card.innerHTML = `
+        <h2>${escape(platformNames[p] || p)}</h2>
+        <div class="status status-${escape(data.status)}">${escape(data.status)}</div>
+        <h3>${escape(data.title)}</h3>
+        <div class="images">
+          ${(data.images || []).map(img => `<img src="${escape(img)}" loading="lazy" alt="">`).join('')}
+        </div>
+        <article class="body">${escape(data.body)}</article>
+        ${audioHtml}
+        ${reviewHtml}
+      `;
+      document.getElementById('grid').appendChild(card);
+    });
+  </script>
+</body>
+</html>

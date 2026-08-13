@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>预览面板</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/preview.css">
+</head>
+<body>
+  <main class="preview-index">
+    <h1>📰 文章预览</h1>
+    <p>选择日期查看 5 平台同屏对比。</p>
+    <ul class="date-list">
+      <li><a href="/preview/__TODAY__"><strong>今天 (__TODAY__)</strong></a></li>
+    </ul>
+    <h2>最近 14 天</h2>
+    <ul class="date-list" id="recent-list"></ul>
+    <p id="empty-msg" style="display:none">(还没有任何日期)</p>
+  </main>
+  <script>
+    const dates = __DATES__;
+    const list = document.getElementById('recent-list');
+    const empty = document.getElementById('empty-msg');
+    if (dates.length === 0) {
+      empty.style.display = 'block';
+    } else {
+      list.innerHTML = dates.map(d => `<li><a href="/preview/${d}">${d}</a></li>`).join('');
+    }
+  </script>
+</body>
+</html>

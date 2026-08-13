@@ -1,0 +1,92 @@
+.preview-index, .preview-missing {
+  max-width: 600px;
+  margin: 24px auto;
+  padding: 16px;
+}
+.preview-index h1, .preview-missing h1 {
+  margin: 0 0 12px;
+}
+.date-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+.date-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid #eee;
+}
+.date-list a {
+  text-decoration: none;
+  color: #1976d2;
+}
+.date-picker {
+  display: inline-block;
+  margin-left: 12px;
+}
+.date-picker input {
+  padding: 4px 8px;
+  margin-right: 6px;
+}
+.date-picker button {
+  padding: 4px 12px;
+  cursor: pointer;
+}
+.grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  padding: 12px;
+}
+@media (max-width: 1200px) {
+  .grid-5 { grid-template-columns: repeat(2, 1fr); }
+}
+.platform {
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 12px;
+  background: #fafafa;
+  overflow: hidden;
+}
+.platform h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: #555;
+}
+.platform h3 {
+  margin: 4px 0;
+  font-size: 14px;
+}
+.platform .images img {
+  max-width: 100%;
+  margin: 4px 0;
+  border-radius: 4px;
+}
+.platform .body {
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  max-height: 400px;
+  overflow-y: auto;
+  background: white;
+  padding: 8px;
+  border-radius: 4px;
+}
+.status-ready { color: green; font-size: 12px; }
+.status-not_generated { color: #999; font-size: 12px; }
+.status-read_failed { color: #c00; font-size: 12px; }
+.platform audio {
+  width: 100%;
+  margin-top: 8px;
+}
+.platform details {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.platform details summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+.platform details ul {
+  margin: 4px 0;
+  padding-left: 16px;
+}
