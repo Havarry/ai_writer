@@ -61,22 +61,22 @@ def test_list_recent_dates_only_dirs_with_md(tmp_path, monkeypatch):
 # ---- _load_review_for_date ----
 
 def test_load_review_returns_empty_when_file_missing(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.utils.preview_helpers.data_dir", lambda: tmp_path)
+    monkeypatch.setattr("src.utils.preview_helpers.project_root", lambda: tmp_path)
     assert _load_review_for_date("2026-08-12") == {}
 
 
 def test_load_review_handles_invalid_json(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.utils.preview_helpers.data_dir", lambda: tmp_path)
-    review_dir = tmp_path / "review_reports"
-    review_dir.mkdir()
+    monkeypatch.setattr("src.utils.preview_helpers.project_root", lambda: tmp_path)
+    review_dir = tmp_path / "data" / "review_reports"
+    review_dir.mkdir(parents=True)
     (review_dir / "2026-08-12.json").write_text("not json")
     assert _load_review_for_date("2026-08-12") == {}
 
 
 def test_load_review_parses_valid_json(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.utils.preview_helpers.data_dir", lambda: tmp_path)
-    review_dir = tmp_path / "review_reports"
-    review_dir.mkdir()
+    monkeypatch.setattr("src.utils.preview_helpers.project_root", lambda: tmp_path)
+    review_dir = tmp_path / "data" / "review_reports"
+    review_dir.mkdir(parents=True)
     payload = {"date": "2026-08-12", "platforms": {"wechat": {"sensitivity": {"pass": True}}}}
     (review_dir / "2026-08-12.json").write_text(json.dumps(payload))
     result = _load_review_for_date("2026-08-12")
@@ -131,7 +131,7 @@ def test_find_images_caps_at_limit(tmp_path):
 # ---- _build_platform_card ----
 
 def test_build_platform_card_returns_ready(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.utils.preview_helpers.data_dir", lambda: tmp_path)
+    monkeypatch.setattr("src.utils.preview_helpers.project_root", lambda: tmp_path)
     out_dir = tmp_path
     (out_dir / "wechat.md").write_text("# 静夜思\n\n李白写了静夜思。", encoding="utf-8")
     images = out_dir / "images"
@@ -146,3 +146,37 @@ def test_build_platform_card_returns_ready(tmp_path, monkeypatch):
     assert card["images"] == ["/output/2026-08-12/images/wechat_1.png"]
     assert card["audio_available"] is True
     assert card["review"] is None  # no review JSON
+
+
+def test_build_platform_card_returns_read_failed_on_corrupt_file(tmp_path, monkeypatch):
+    """Corrupt markdown file should not crash; return safe read_failed card."""
+    monkeypatch.setattr("src.utils.preview_helpers.project_root", lambda: tmp_path)
+    out_dir = tmp_path
+    # Create a binary file with .md extension that can't be decoded as UTF-8
+    (out_dir / "wechat.md").write_bytes(b"\xff\xfe\x00\x01invalid utf-8")
+    card = _build_platform_card(out_dir, "wechat", "2026-08-12")
+    assert card["status"] == "read_failed"
+    assert card["title"] == "（读取失败）"
+    assert card["body"] == ""
+    assert card["images"] == []
+    assert card["audio_available"] is False
+    assert card["review"] is None
+
+
+def test_build_platform_card_returns_read_failed_when_md_missing(tmp_path, monkeypatch):
+    """Simulate race: .md deleted between exists() check and read_text()."""
+    monkeypatch.setattr("src.utils.preview_helpers.project_root", lambda: tmp_path)
+    out_dir = tmp_path
+
+    def fake_read_text(self, **kwargs):
+        raise FileNotFoundError(f"No such file: {self}")
+
+    monkeypatch.setattr(Path, "read_text", fake_read_text)
+    card = _build_platform_card(out_dir, "wechat", "2026-08-12")
+    assert card["status"] == "read_failed"
+
+
+def test_find_images_rejects_malformed_date(tmp_path):
+    """DATE_RE guard: invalid date_str should raise ValueError."""
+    with pytest.raises(ValueError, match="invalid date_str"):
+        _find_images(tmp_path, "wechat", "not-a-date")
