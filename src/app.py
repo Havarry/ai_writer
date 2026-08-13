@@ -9,6 +9,9 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from src.utils.config import get, project_root, data_dir
 from src.utils.preview_helpers import (
+    _list_recent_dates, _build_platform_card, DATE_RE as PREVIEW_DATE_RE,
+)
+from src.utils.preview_helpers import (
     _list_recent_dates, _build_platform_card,
 )
 
@@ -19,7 +22,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 
 OUTPUT_ROOT = project_root() / "output"  # 不创建，只读
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_RE = PREVIEW_DATE_RE  # strict regex from preview_helpers
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
