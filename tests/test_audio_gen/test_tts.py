@@ -107,7 +107,7 @@ def test_synthesize_default_voice_used_when_not_specified(tts):
         tts.synthesize("hi", filename="hi.mp3")
 
     voice_idx = captured["cmd"].index("--voice")
-    assert captured["cmd"][voice_idx + 1] == "English_expressive_narrator"
+    assert captured["cmd"][voice_idx + 1] == "Chinese_expressive_narrator"
 
 
 def test_synthesize_output_path_inside_output_dir(tts):
