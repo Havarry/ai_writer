@@ -133,7 +133,7 @@ def test_minimax_client_complete_uses_runner():
     assert "--message" in captured["cmd"]
     assert "--output" in captured["cmd"]
     assert captured["cmd"][captured["cmd"].index("--output") + 1] == "json"
-    assert captured["timeout"] == 30
+    assert captured["timeout"] == 60
 
     assert result.text == "hi"
     assert result.input_tokens == 1

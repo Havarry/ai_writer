@@ -57,7 +57,7 @@ def _ok_proc(text="hi", prompt_tokens=10, completion_tokens=20):
 def test_client_init_default_runner():
     """Default constructor uses mmx CLI subprocess runner."""
     client = MinimaxClient()
-    assert client.timeout == 30
+    assert client.timeout == 60
     assert callable(client.runner)
 
 
@@ -108,7 +108,7 @@ def test_complete_forwards_args_to_runner():
     assert "--max-tokens" in captured["cmd"] and captured["cmd"][captured["cmd"].index("--max-tokens") + 1] == "100"
     assert "--temperature" in captured["cmd"]
     assert "--output" in captured["cmd"] and captured["cmd"][captured["cmd"].index("--output") + 1] == "json"
-    assert captured["timeout"] == 30
+    assert captured["timeout"] == 60
 
 
 def test_complete_handles_missing_usage():

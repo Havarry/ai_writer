@@ -20,7 +20,7 @@ class MinimaxClient:
     def __init__(
         self,
         runner: Callable = _default_runner,
-        timeout: int = 30,
+        timeout: int = 60,
     ):
         self.runner = runner
         self.timeout = timeout
