@@ -114,3 +114,63 @@ def test_api_today_handles_corrupted_review_json(monkeypatch, tmp_path):
     resp = client.get("/api/today")
     assert resp.status_code == 200
     assert resp.json()["review"] == {}
+
+
+# ---- preview routes ----
+
+def test_preview_index_lists_dates(tmp_path, monkeypatch):
+    """GET /preview returns 200 HTML with date picker."""
+    monkeypatch.setattr("src.utils.preview_helpers.OUTPUT_ROOT", tmp_path)
+    (tmp_path / "2026-08-12").mkdir()
+    (tmp_path / "2026-08-12" / "wechat.md").write_text("# t\n\nb")
+    (tmp_path / "2026-08-13").mkdir()
+    (tmp_path / "2026-08-13" / "wechat.md").write_text("# t\n\nb")
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    resp = client.get("/preview")
+    assert resp.status_code == 200
+    assert "今日预览" in resp.text or "预览" in resp.text
+
+
+def test_preview_date_returns_5_platform_grid(tmp_path, monkeypatch):
+    """GET /preview/<date> returns 200 HTML with grid."""
+    monkeypatch.setattr("src.utils.preview_helpers.OUTPUT_ROOT", tmp_path)
+    out_dir = tmp_path / "2026-08-12"
+    out_dir.mkdir()
+    for p in ["wechat", "xiaohongshu", "toutiao", "zhihu", "douyin"]:
+        (out_dir / f"{p}.md").write_text(f"# {p} t\n\nbody")
+        img_dir = out_dir / "images"
+        img_dir.mkdir(exist_ok=True)
+        (img_dir / f"{p}_1.png").write_bytes(b"\x89PNG_FAKE")
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    resp = client.get("/preview/2026-08-12")
+    assert resp.status_code == 200
+    assert "5 平台预览" in resp.text
+    assert "wechat" in resp.text
+
+
+def test_preview_date_invalid_format_returns_400():
+    resp = client.get("/preview/not-a-date")
+    assert resp.status_code == 400
+
+
+def test_preview_date_missing_returns_friendly_page(tmp_path, monkeypatch):
+    """Date with no output dir → 200 friendly page."""
+    monkeypatch.setattr("src.utils.preview_helpers.OUTPUT_ROOT", tmp_path)
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    resp = client.get("/preview/2026-08-12")
+    assert resp.status_code == 200
+    assert "还没有内容" in resp.text
+
+
+def test_preview_image_url_served_via_static(tmp_path, monkeypatch):
+    """GET /output/<date>/images/<file> returns 200 with file bytes."""
+    monkeypatch.setattr("src.utils.preview_helpers.OUTPUT_ROOT", tmp_path)
+    out_dir = tmp_path / "2026-08-12"
+    out_dir.mkdir()
+    img_dir = out_dir / "images"
+    img_dir.mkdir()
+    (img_dir / "wechat_1.png").write_bytes(b"\x89PNG_FAKE")
+    monkeypatch.setattr("src.app.OUTPUT_ROOT", tmp_path)
+    resp = client.get("/output/2026-08-12/images/wechat_1.png")
+    assert resp.status_code == 200
+    assert resp.content == b"\x89PNG_FAKE"

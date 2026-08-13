@@ -8,16 +8,37 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from src.utils.config import get, project_root, data_dir
+from src.utils.preview_helpers import (
+    _list_recent_dates, _build_platform_card,
+)
 
 
 app = FastAPI(title="AI Writer", version="0.1.0")
 
 STATIC_DIR = Path(__file__).parent / "static"
 TEMPLATES_DIR = Path(__file__).parent / "templates"
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 OUTPUT_ROOT = project_root() / "output"  # 不创建，只读
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+class _OutputStaticApp:
+    """ASGI wrapper that resolves OUTPUT_ROOT at request time.
+
+    StaticFiles captures `directory` at construction, but tests monkeypatch
+    OUTPUT_ROOT after import. This wrapper re-reads src.app.OUTPUT_ROOT on
+    each call so monkeypatched test values are honored.
+    """
+
+    async def __call__(self, scope, receive, send):
+        from src.app import OUTPUT_ROOT as current_root
+        inner = StaticFiles(directory=current_root, check_dir=False)
+        await inner(scope, receive, send)
+
+
+app.mount("/output", _OutputStaticApp(), name="output")
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -100,6 +121,44 @@ def api_file(path: str = Query(...)):
     if not resolved.is_relative_to(OUTPUT_ROOT.resolve()):
         raise HTTPException(status_code=403, detail="path outside output dir")
     return PlainTextResponse(resolved.read_text(encoding="utf-8"))
+
+
+@app.get("/preview", response_class=HTMLResponse)
+def preview_index():
+    """Date picker: recent 14 days with content."""
+    today = datetime.date.today().isoformat()
+    dates = _list_recent_dates(days=14)
+    html = (TEMPLATES_DIR / "preview_index.html").read_text(encoding="utf-8")
+    html = html.replace("__TODAY__", today)
+    html = html.replace("__DATES__", json.dumps(dates))
+    return html
+
+
+@app.get("/preview/{date_str}", response_class=HTMLResponse)
+def preview_date(date_str: str):
+    """5-platform comparison for date_str."""
+    if not DATE_RE.match(date_str):
+        raise HTTPException(400, "日期格式必须 YYYY-MM-DD")
+    out_dir = OUTPUT_ROOT / date_str
+    if not out_dir.exists():
+        recent = _list_recent_dates(days=7)
+        html = (TEMPLATES_DIR / "preview_missing.html").read_text(encoding="utf-8")
+        html = html.replace("__DATE_STR__", date_str)
+        html = html.replace("__RECENT__", json.dumps(recent))
+        return html
+
+    platforms = {}
+    for p in ["wechat", "xiaohongshu", "toutiao", "zhihu", "douyin"]:
+        md_path = out_dir / f"{p}.md"
+        if md_path.exists():
+            platforms[p] = _build_platform_card(out_dir, p, date_str)
+        else:
+            platforms[p] = {"status": "not_generated", "title": "—", "body": "", "images": []}
+
+    html = (TEMPLATES_DIR / "preview.html").read_text(encoding="utf-8")
+    html = html.replace("__DATE_STR__", date_str)
+    html = html.replace("__PLATFORMS__", json.dumps(platforms, ensure_ascii=False))
+    return html
 
 
 if __name__ == "__main__":
