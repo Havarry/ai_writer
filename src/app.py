@@ -11,9 +11,6 @@ from src.utils.config import get, project_root, data_dir
 from src.utils.preview_helpers import (
     _list_recent_dates, _build_platform_card, DATE_RE as PREVIEW_DATE_RE,
 )
-from src.utils.preview_helpers import (
-    _list_recent_dates, _build_platform_card,
-)
 
 
 app = FastAPI(title="AI Writer", version="0.1.0")
@@ -33,10 +30,17 @@ class _OutputStaticApp:
     StaticFiles captures `directory` at construction, but tests monkeypatch
     OUTPUT_ROOT after import. This wrapper re-reads src.app.OUTPUT_ROOT on
     each call so monkeypatched test values are honored.
+
+    Returns 404 if the resolved OUTPUT_ROOT does not exist (e.g. fresh install
+    with no generated output yet).
     """
 
     async def __call__(self, scope, receive, send):
         from src.app import OUTPUT_ROOT as current_root
+        if not current_root.exists():
+            response = HTMLResponse("output directory not found", status_code=404)
+            await response(scope, receive, send)
+            return
         inner = StaticFiles(directory=current_root, check_dir=False)
         await inner(scope, receive, send)
 
