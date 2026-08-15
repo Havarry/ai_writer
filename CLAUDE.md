@@ -118,6 +118,7 @@ python run.py  # 启动 FastAPI + 调度器
 | **凭据双路径** | `config/.env` (env var, gitignored) + `~/.mmx/config.json` (CLI 本地, 必须 chmod 600)；subprocess 不主动注入 env，由 mmx CLI 自己解析 |
 | **异常分层 + action_required** | `MmxError` 5 子类（NotInstalled/Timeout/Auth/Parse/Unexpected）；`MmXAuthError` / `MmXNotInstalledError` 写 `action_required` 进 incidents.log 给仪表盘 diagnostics tab |
 | **SKILL 项目本地化** | `npx skills add MiniMax-AI/cli -y`（去掉 `-g`），装到 `.claude/skills/MiniMax-AI/cli/`；未审计即接受行为偏移，rollback: `rm -rf .claude/skills/MiniMax-AI` |
+| **copy-editing SKILL（手动装）** | 因 `npx skills add` v1.5.18 CLI bug 无法自动装，从 `coreyhaines31/marketingskills` repo（44.4k ⭐）手动复制 `skills/copy-editing/` 到 `.claude/skills/copy-editing/`（含 SKILL.md + references/ + evals/）。内容已审计（仅 marketing copy 框架，无指令注入）。rollback: `rm -rf .claude/skills/copy-editing` |
 | **search 接管 today_hot** | `src/knowledge_base/curator.py` 的 `_get_today_hot_via_search()` 通过 mmx search query 拿 top-3 热点；任何失败回退硬编码 `"无"` |
 | **vision 软告警（opt-in）** | `ENABLE_VISION_CHECK=1` 时 image gen 后调 vision describe；不匹配仅写 incident + image_meta，不阻塞 pipeline |
 (deleted)| **polish_all_batched：5 M3 调用 → 1** | batch 失败时静默回退 per-platform polish_all；meta['de_ai_polish'] 在 batched 路径仍写入（用于 telemetry parity） |
