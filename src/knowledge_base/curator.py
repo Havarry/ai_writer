@@ -7,16 +7,15 @@
 4. 如果没有 hot_keywords：从候选中均匀随机
 """
 import datetime
-import os
 import random
 import sqlite3
 from pathlib import Path
 from typing import List, Optional, Set
 from src.knowledge_base.models import Seed, load_seeds
-from src.minimax_cli.runner import _default_runner, classify_proc
-from src.minimax_cli.search import _parse_search_response
 from src.utils.config import data_dir
-from src.utils.incident_log import log_incident
+
+# (mmx search removed — curator now only provides topic candidate list;
+#  agent uses mmx search CLI directly via conversation)
 
 
 class Curator:
@@ -83,34 +82,3 @@ class Curator:
             # 表不存在等初始化问题
             return set()
         return {row[0] for row in rows}
-
-    @staticmethod
-    def _get_today_hot_via_search(
-        query: Optional[str] = None,
-        runner=_default_runner,
-        timeout: int = 30,
-    ) -> str:
-        """Fetch today's hot topics via mmx search; concatenate top-3 snippets as today_hot input.
-
-        Falls back to "无" on any error (logged to incidents.log) so pipeline never blocks.
-        """
-        if query is None:
-            query = os.environ.get("MINIMAX_SEARCH_QUERY_DEFAULT", "今日 古诗词 热点")
-        try:
-            cmd = [
-                "mmx", "search", "query",
-                "--q", query,
-                "--output", "json",
-            ]
-            proc = runner(cmd, timeout=timeout)
-            classify_proc(proc, cmd=cmd)
-            results = _parse_search_response(proc, query=query)
-        except Exception as e:
-            log_incident("search_today_hot", f"{type(e).__name__}: {e}", final_state="failed", exc=e)
-            return "无"
-        if not results.results:
-            return "无"
-        top3 = results.results[:3]
-        return "\n".join(
-            f"- {r.title}: {r.snippet[:120]}" for r in top3 if r.title or r.snippet
-        )
