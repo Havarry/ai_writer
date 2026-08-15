@@ -47,13 +47,10 @@ def make_content(platform: str, body_len: int, image_count: int = 1) -> Platform
     )
 
 
-# 各平台 render 的替身：正文长度按各平台约束给，配图数按 image_count（合计 13 张）
+# 各平台 render 的替身：正文长度按各平台约束给，配图数按 image_count（合计 2 张）
 _FAKE_CONTENTS = {
     "wechat": (2000, 1),
-    "xiaohongshu": (300, 9),
     "toutiao": (400, 1),
-    "zhihu": (1000, 1),
-    "douyin": (80, 1),
 }
 
 
@@ -155,15 +152,15 @@ def test_run_pipeline_end_to_end(isolated_dirs, monkeypatch):
         assert md.exists(), f"{platform}.md 未生成"
         assert md.read_text(encoding="utf-8").strip()
 
-    # 配图共 13 张（公众号 1 + 小红书 9 + 头条 1 + 知乎 1 + 抖音 1）
-    assert len(images) == 13
+    # 配图共 2 张（公众号 1 + 头条 1）
+    assert len(images) == 2
 
-    # SQLite 应该有 5 条记录
+    # SQLite 应该有 2 条记录
     with sqlite3.connect(str(tmp_path / "articles.db")) as conn:
         rows = conn.execute(
             "SELECT platform, title, status FROM articles ORDER BY platform"
         ).fetchall()
-    assert len(rows) == 5
+    assert len(rows) == 2
     assert {r[0] for r in rows} == set(ADAPTERS)
     assert all(r[2] == "ready" for r in rows)
 
@@ -300,18 +297,15 @@ def test_save_article_record_status_per_platform(isolated_dirs, monkeypatch):
     out_dir.mkdir(parents=True, exist_ok=True)
     contents = {
         "wechat": make_content("wechat", 2000),
-        "zhihu": make_content("zhihu", 1000),
-        "douyin": make_content("douyin", 80),
+        "toutiao": make_content("toutiao", 400),
     }
-    # wechat / zhihu 落了盘，douyin 没有 → markdown_failed
+    # wechat 落了盘，toutiao 没有 → markdown_failed
     (out_dir / "wechat.md").write_text("x", encoding="utf-8")
-    (out_dir / "zhihu.md").write_text("x", encoding="utf-8")
 
     review = ReviewReport(date="2026-08-10", seed_id="poem_0001")
     review.platforms = {
         "wechat": make_platform_review("wechat", True),
-        "zhihu": make_platform_review("zhihu", False),
-        "douyin": make_platform_review("douyin", True),
+        "toutiao": make_platform_review("toutiao", False),
     }
 
     _save_article_record(
@@ -323,8 +317,8 @@ def test_save_article_record_status_per_platform(isolated_dirs, monkeypatch):
             conn.execute("SELECT platform, status FROM articles").fetchall()
         )
     assert rows["wechat"] == "ready"
-    assert rows["zhihu"] == "review_failed"
-    assert rows["douyin"] == "markdown_failed"
+    # toutiao: md missing AND review failed → partial
+    assert rows["toutiao"] == "partial"
 
 
 def test_init_db_creates_date_index(isolated_dirs):

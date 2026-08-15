@@ -1,12 +1,12 @@
 # AI Writer Harness — 古诗词冷知识图文每日生产
 
-> 一个完整、可重用的内容自动化 harness：从 verified seeds 库到 5 平台图文 + 13 张图 + Kimi/M3 预审。
+> 一个完整、可重用的内容自动化 harness：从 verified seeds 库到 2 平台图文 + 2 张图 + Kimi/M3 预审。
 
 ## 📖 项目目的
 
 为个人/团队内容创作者提供一个**端到端的图文生产流水线**，把"古诗词冷知识"这种垂直内容做成可日更的产品。
 
-- **5 平台覆盖**：公众号、小红书、头条、知乎、抖音
+- **2 平台覆盖**：公众号、今日头条
 - **每平台独立调性**：公众号/知乎=学术，小红书/头条/抖音=脑洞
 - **每平台独立格式**：标题字数、正文长度、图片比例（aspect_ratio）都不同
 - **质量保证**：去 AI 味 + Kimi 跨模型预审 + MiniMax M3 fallback
@@ -24,7 +24,7 @@ ai_writer/
 ├── config/
 │   ├── .env                    # 真实 API key（gitignore）
 │   ├── .env.example            # 配置模板
-│   └── prompts/                 # 5 平台 + 4 预审的 prompt 模板
+│   └── prompts/                 # 2 平台 + 4 预审的 prompt 模板
 ├── src/
 │   ├── minimax_client.py       # M3 文字客户端（OpenAI 协议）
 │   ├── knowledge_base/
@@ -33,7 +33,7 @@ ai_writer/
 │   │   ├── sampler.py          # 抽样 AI 二验
 │   │   └── curator.py          # 选主题（60 天 dedup + 热点加权）
 │   ├── writer/
-│   │   ├── platforms/          # 5 平台适配器（wechat/xiaohongshu/toutiao/zhihu/douyin）
+│   │   ├── platforms/          # 2 平台适配器（wechat + toutiao）
 │   │   └── de_ai_polish.py     # 去 AI 味（黑名单 + M3 改写 + 兜底）
 │   ├── reviewer/
 │   │   ├── kimi_client.py      # Kimi CLI subprocess 封装（带 M3 fallback）
@@ -45,8 +45,7 @@ ai_writer/
 │   └── app.py                  # FastAPI 仪表盘（http://127.0.0.1:5055/）
 ├── scripts/
 │   ├── daily_pipeline.py       # ⭐ 一键入口（推荐）
-│   ├── kimi_review_only.py     # 只跑 Kimi 预审（不重跑 pipeline）
-│   └── render_xiaohongshu.py   # 单平台补生成
+│   └── kimi_review_only.py     # 只跑 Kimi 预审（不重跑 pipeline）
 ├── tests/                      # 130+ tests
 ├── run.py                      # 启动仪表盘 + 调度器
 ├── docs/
@@ -77,16 +76,16 @@ python scripts/daily_pipeline.py
 ```
 
 预期输出：
-- 5 篇 markdown 到 `output/2026-08-11/`
-- 13 张图到 `output/2026-08-11/images/`
-- Kimi/M3 预审报告到 `data/review_reports/2026-08-11.json`
+- 2 篇 markdown 到 `output/<date>/`（wechat.md + toutiao.md）
+- 2 张图到 `output/<date>/images/`（wechat_1.png + toutiao_1.png）
+- Kimi/M3 预审报告到 `data/review_reports/<date>.json`
 
 ### 3. 可选参数
 
 ```bash
 python scripts/daily_pipeline.py --date 2026-08-15      # 跑指定日期
-python scripts/daily_pipeline.py --platforms wechat,zhihu # 只跑部分平台
-python scripts/daily_pipeline.py --no-images              # 跳过图片（快）
+python scripts/daily_pipeline.py --platforms wechat    # 只跑部分平台（wechat 或 toutiao）
+python scripts/daily_pipeline.py --no-images            # 跳过图片（快）
 python scripts/daily_pipeline.py --no-review              # 跳过预审
 python scripts/daily_pipeline.py --seed-id poem_lps_horse  # 强制指定 seed
 python scripts/daily_pipeline.py --dry-run               # 用 fixture 不调 API
@@ -121,8 +120,7 @@ python run.py  # 启动 FastAPI + 调度器
 | **SKILL 项目本地化** | `npx skills add MiniMax-AI/cli -y`（去掉 `-g`），装到 `.claude/skills/MiniMax-AI/cli/`；未审计即接受行为偏移，rollback: `rm -rf .claude/skills/MiniMax-AI` |
 | **search 接管 today_hot** | `src/knowledge_base/curator.py` 的 `_get_today_hot_via_search()` 通过 mmx search query 拿 top-3 热点；任何失败回退硬编码 `"无"` |
 | **vision 软告警（opt-in）** | `ENABLE_VISION_CHECK=1` 时 image gen 后调 vision describe；不匹配仅写 incident + image_meta，不阻塞 pipeline |
-| **xiaohongshu/douyin with_audio** | adapter 加 `with_audio=True` 构造选项；生成 MP3 写入 `output/<date>/images/<platform>_audio.mp3`，markdown 末尾追加音频链接 |
-| **polish_all_batched：5 M3 调用 → 1** | batch 失败时静默回退 per-platform polish_all；meta['de_ai_polish'] 在 batched 路径仍写入（用于 telemetry parity） |
+(deleted)| **polish_all_batched：5 M3 调用 → 1** | batch 失败时静默回退 per-platform polish_all；meta['de_ai_polish'] 在 batched 路径仍写入（用于 telemetry parity） |
 
 ## ⚠️ 已知限制
 
@@ -133,7 +131,7 @@ python run.py  # 启动 FastAPI + 调度器
 | MiniMax image API 响应可能 timeout | 失败时写 SVG placeholder（含错误信息）+ markdown 末尾追加 ## ⚠️ 配图生成报告 |
 | M3 输出 fence 截断导致 reason 字段只 80 字符 | 实际 issues 在 `data/review_reports/<date>.json` 完整保存 |
 | MiniMax-M2.7-highspeed 临时不可用 | Claude Code 框架层的 classifier 偶发卡，需用户在自己终端跑 |
-| **vision M3-judge 每次 image gen +1 M3 调用** | `ENABLE_VISION_CHECK=1` 时 13 张图 → 13 次 M3 调用（约 1-2s/次 + 配额消耗）；默认关闭避免日常开销 |
+| **vision M3-judge 每次 image gen +1 M3 调用** | `ENABLE_VISION_CHECK=1` 时 2 张图 → 2 次 M3 调用（约 1-2s/次 + 配额消耗）；默认关闭避免日常开销 |
 | **并发 image gen + retry 最差情况** | 4 workers × max_retries=2 = 最多 12 次 mmx 调用；网络抖动时仍优于串行但需关注配额 |
 
 ## 🐛 排错
@@ -177,10 +175,10 @@ pytest tests/test_writer/ -v     # writer tests
 
 适合个人/小团队做：
 - 垂直知识账号（古诗词、文史、科普）
-- 自动日更（每天 5 平台同主题不同角度）
-- 私域 + 公域组合（公众号深度 + 小红书流量）
+- 自动日更（每天 2 平台同主题不同角度）
+- 私域 + 公域组合（公众号深度 + 今日头条流量）
 
 不适合：
-- 强时效新闻（pipeline 30s+ 文字 + 13 张图 = 5-8 分钟）
+- 强时效新闻（pipeline 30s+ 文字 + 2 张图 = 1-2 分钟）
 - 需要人工审核的行业（医疗、法律、金融）
 - 大规模账号矩阵（这是单账号设计）

@@ -26,14 +26,14 @@ if venv_python.exists() and Path(sys.executable).resolve() != venv_python.resolv
 def main():
     if len(sys.argv) < 2:
         print("用法: python scripts/retry_one_image.py <platform> [prompt] [aspect_ratio]")
-        print("  platform: wechat/xiaohongshu/toutiao/zhihu/douyin")
-        print("  aspect_ratio: 16:9 (wechat) / 3:4 (xiaohongshu) / 3:2 (toutiao, zhihu) / 9:16 (douyin)")
+        print("  platform: wechat/toutiao")
+        print("  aspect_ratio: 16:9 (wechat) / 3:2 (toutiao)")
         sys.exit(1)
 
     platform = sys.argv[1]
     default_aspects = {
-        "wechat": "16:9", "xiaohongshu": "3:4",
-        "toutiao": "3:2", "zhihu": "3:2", "douyin": "9:16",
+        "wechat": "16:9",
+        "toutiao": "3:2",
     }
     prompt = sys.argv[2] if len(sys.argv) > 2 else "古风意境"
     aspect = sys.argv[3] if len(sys.argv) > 3 else default_aspects.get(platform, "1:1")

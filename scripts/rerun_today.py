@@ -86,7 +86,7 @@ def main():
     seed_dict = next(s for s in load_seeds(data_dir() / "seeds.json") if s.id == seed_id)
     out_dir = output_dir(date_str)
     contents = {}
-    for p in ["wechat", "xiaohongshu", "toutiao", "zhihu", "douyin"]:
+    for p in ["wechat", "toutiao"]:
         md_path = out_dir / f"{p}.md"
         if not md_path.exists():
             continue

@@ -18,7 +18,7 @@
   <main class="grid-5" id="grid"></main>
   <script>
     const platforms = __PLATFORMS__;
-    const platformNames = {wechat: "公众号", xiaohongshu: "小红书", toutiao: "头条", zhihu: "知乎", douyin: "抖音"};
+    const platformNames = {wechat: "公众号", toutiao: "头条"};
     function escape(s) { return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
     Object.entries(platforms).forEach(([p, data]) => {
       const card = document.createElement('section');

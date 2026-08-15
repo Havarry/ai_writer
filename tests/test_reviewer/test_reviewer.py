@@ -27,13 +27,13 @@ def test_reviewer_runs_all_4_checks():
     wechat_body = "x" * 2000
     contents = {
         "wechat": make_content("wechat", wechat_body),
-        "xiaohongshu": make_content("xiaohongshu", "x" * 300),
+        "toutiao": make_content("toutiao", "x" * 300),
     }
     fake_result = {"pass": True, "issues": [], "score": 0.05}
     with patch.object(reviewer.kimi, "check", return_value=fake_result) as mock_check:
         result = reviewer.review(contents, seed=make_seed())
     assert "wechat" in result.platforms
-    assert "xiaohongshu" in result.platforms
+    assert "toutiao" in result.platforms
     assert result.platforms["wechat"].sensitivity["pass"] is True
     assert result.platforms["wechat"].ai_flavor["score"] == 0.05
 
@@ -111,7 +111,7 @@ def test_reviewer_partial_failure_saves_partial_report(monkeypatch, tmp_path):
     wechat_body = "w" * 2000
     contents = {
         "wechat": make_content("wechat", wechat_body),
-        "xiaohongshu": make_content("xiaohongshu", "x" * 300),
+        "toutiao": make_content("toutiao", "x" * 300),
     }
 
     def maybe_fail(*args, **kwargs):
@@ -122,9 +122,9 @@ def test_reviewer_partial_failure_saves_partial_report(monkeypatch, tmp_path):
     with patch.object(reviewer.kimi, "check", side_effect=maybe_fail):
         result = reviewer.review(contents, seed=make_seed(), date_str="2026-08-10")
     assert "wechat" in result.platforms
-    assert "xiaohongshu" in result.platforms
+    assert "toutiao" in result.platforms
     assert "未审" in str(result.platforms["wechat"].sensitivity.get("reason", ""))
-    assert result.platforms["xiaohongshu"].sensitivity["pass"] is True
+    assert result.platforms["toutiao"].sensitivity["pass"] is True
     assert (tmp_path / "review_reports" / "2026-08-10.json").exists()
 
 

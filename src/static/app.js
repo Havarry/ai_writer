@@ -1,6 +1,5 @@
 const PLATFORM_NAMES = {
-  wechat: '公众号', xiaohongshu: '小红书', toutiao: '头条',
-  zhihu: '知乎', douyin: '抖音',
+  wechat: '公众号', toutiao: '头条',
 };
 
 let _todayData = null;

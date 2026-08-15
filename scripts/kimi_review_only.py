@@ -29,12 +29,12 @@ def main():
     date_str = datetime.date.today().isoformat()
     print(f"=== Kimi 预审 for {date_str} ===\n")
 
-    # 读 5 平台 markdown
+    # 读 2 平台 markdown
     out_dir = output_dir(date_str)
     seeds = load_seeds(data_dir() / "seeds.json")
     contents = {}
     inferred_seed_id = None
-    for p in ["wechat", "xiaohongshu", "toutiao", "zhihu", "douyin"]:
+    for p in ["wechat", "toutiao"]:
         md_path = out_dir / f"{p}.md"
         if not md_path.exists():
             print(f"  {p}: skip (no md)")

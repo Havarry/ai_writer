@@ -31,7 +31,7 @@ def test_api_today_returns_structure(tmp_path, monkeypatch):
     assert "date" in data
     assert "platforms" in data
     assert data["platforms"]["wechat"]["status"] == "ready"
-    assert data["platforms"]["xiaohongshu"]["status"] == "not_generated"
+    assert data["platforms"]["toutiao"]["status"] == "not_generated"
 
 
 def test_api_today_does_not_create_dirs(monkeypatch, tmp_path):
@@ -136,7 +136,7 @@ def test_preview_date_returns_5_platform_grid(tmp_path, monkeypatch):
     monkeypatch.setattr("src.utils.preview_helpers.OUTPUT_ROOT", tmp_path)
     out_dir = tmp_path / "2026-08-12"
     out_dir.mkdir()
-    for p in ["wechat", "xiaohongshu", "toutiao", "zhihu", "douyin"]:
+    for p in ["wechat", "toutiao"]:
         (out_dir / f"{p}.md").write_text(f"# {p} t\n\nbody")
         img_dir = out_dir / "images"
         img_dir.mkdir(exist_ok=True)

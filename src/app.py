@@ -65,7 +65,7 @@ def api_today():
     out_dir = OUTPUT_ROOT / today  # 不创建！
     report_path = data_dir() / "review_reports" / f"{today}.json"
     platforms = {}
-    for p in ["wechat", "xiaohongshu", "toutiao", "zhihu", "douyin"]:
+    for p in ["wechat", "toutiao"]:
         md_path = out_dir / f"{p}.md"
         if md_path.exists():
             platforms[p] = {
@@ -155,7 +155,7 @@ def preview_date(date_str: str):
         return html
 
     platforms = {}
-    for p in ["wechat", "xiaohongshu", "toutiao", "zhihu", "douyin"]:
+    for p in ["wechat", "toutiao"]:
         md_path = out_dir / f"{p}.md"
         if md_path.exists():
             platforms[p] = _build_platform_card(out_dir, p, date_str)

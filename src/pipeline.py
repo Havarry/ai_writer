@@ -20,18 +20,12 @@ from src.utils.config import data_dir, output_dir
 from src.utils.incident_log import log_incident
 from src.writer.de_ai_polish import polish_all_batched
 from src.writer.platforms.base import PlatformContent
-from src.writer.platforms.douyin import DouyinAdapter
 from src.writer.platforms.toutiao import ToutiaoAdapter
 from src.writer.platforms.wechat import WechatAdapter
-from src.writer.platforms.xiaohongshu import XiaohongshuAdapter
-from src.writer.platforms.zhihu import ZhihuAdapter
 
 ADAPTERS = {
     "wechat": WechatAdapter,
-    "xiaohongshu": XiaohongshuAdapter,
     "toutiao": ToutiaoAdapter,
-    "zhihu": ZhihuAdapter,
-    "douyin": DouyinAdapter,
 }
 
 
@@ -154,8 +148,8 @@ def _generate_all_images(contents, out_dir, max_workers: int = 4):
     from src.image_gen.generator import ImageResult
 
     aspect_map = {
-        "wechat": "16:9", "xiaohongshu": "3:4",
-        "toutiao": "3:2", "zhihu": "3:2", "douyin": "9:16",
+        "wechat": "16:9",
+        "toutiao": "3:2",
     }
     tasks = []
     for p, content in contents.items():
@@ -270,26 +264,35 @@ def run_pipeline(
     dry_run: bool = False,
     seed_id: Optional[str] = None,
     allow_repeat_seed: bool = False,
-    with_audio: bool = False,
     use_image_cache: bool = False,
 ) -> dict:
     """跑一次完整 pipeline。每步 try/except 包裹，失败 log + 降级/返回错误 dict。
 
     Args:
         date_str: 目标日期 (默认今天)
-        platforms: 平台列表（默认 5 个全跑）
+        platforms: 平台列表（默认 wechat + toutiao）
         no_images: 跳过图片生成（调试用）
         no_review: 跳过 Kimi/M3 预审
         dry_run: 用 fixture seed + mock adapter（不调 API）
         seed_id: 强制使用指定 seed（不 curator 选）
         allow_repeat_seed: 允许 curator 选择最近 60 天内已用过的 seed
-        with_audio: 给 xiaohongshu/douyin 生成 MP3 音频伴随（mmx speech synthesize）
         use_image_cache: 启用 image 缓存（env MINIMAX_IMAGE_CACHE=1）— 相同 prompt+aspect 直接复用
     """
     if date_str is None:
         date_str = datetime.date.today().isoformat()
     if platforms is None:
         platforms = list(ADAPTERS.keys())
+    # Track dry_run patches so we can stop them at function exit (prevents
+    # test pollution where render() stays mocked after dry_run completes).
+    _dryrun_patches: list = []
+    try:
+        return _run_pipeline_impl(date_str, platforms, no_images, no_review, dry_run, seed_id, allow_repeat_seed, use_image_cache, _dryrun_patches)
+    finally:
+        for _p in _dryrun_patches:
+            _p.stop()
+
+
+def _run_pipeline_impl(date_str, platforms, no_images, no_review, dry_run, seed_id, allow_repeat_seed, use_image_cache, _dryrun_patches):
     if use_image_cache:
         os.environ["MINIMAX_IMAGE_CACHE"] = "1"
 
@@ -335,12 +338,14 @@ def run_pipeline(
             original_cls = ADAPTERS[p]
             fake_content = type("FakeContent", (), {
                 "platform": p, "title": f"Fake {p}", "body": "x" * 2000,
-                "tags": ["fake"], "image_prompts": ["x"] * (9 if p == "xiaohongshu" else 1),
+                "tags": ["fake"], "image_prompts": ["x"],
                 "meta": {"seed_id": seed.id, "tone": "学术"},
             })()
             def _fake_render(self, seed, tone, today_hot=""):
                 return fake_content
-            _mock.patch.object(original_cls, "render", _fake_render).start()
+            patcher = _mock.patch.object(original_cls, "render", _fake_render)
+            patcher.start()
+            _dryrun_patches.append(patcher)
 
     # 4. 输出目录（dry-run 写到 tmp，不污染真产物）
     try:
@@ -353,15 +358,12 @@ def run_pipeline(
         log_incident("output_dir", f"{type(e).__name__}: {e}", final_state="failed")
         return {"date": date_str, "error": f"output_dir failed: {e}"}
 
-    # 5. 5 平台生成（单平台失败只丢该平台）
+    # 5. 平台生成（单平台失败只丢该平台）
     adapters = {}
     contents: Dict[str, PlatformContent] = {}
     for p in platforms:
         try:
-            adapter_kwargs = {}
-            if with_audio and p in ("xiaohongshu", "douyin"):
-                adapter_kwargs["with_audio"] = True
-            adapter = ADAPTERS[p](**adapter_kwargs)
+            adapter = ADAPTERS[p]()
             contents[p] = adapter.render(seed, tone=adapter.default_tone, today_hot=today_hot)
             adapters[p] = adapter
         except Exception as e:

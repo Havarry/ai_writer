@@ -107,13 +107,13 @@ def test_strip_title_returns_full_when_no_title():
 # ---- _find_images ----
 
 def test_find_images_returns_sorted_paths(tmp_path):
-    (tmp_path / "xiaohongshu_2.png").write_bytes(b"x")
-    (tmp_path / "xiaohongshu_1.png").write_bytes(b"x")
+    (tmp_path / "toutiao_2.png").write_bytes(b"x")
+    (tmp_path / "toutiao_1.png").write_bytes(b"x")
     (tmp_path / "wechat_1.png").write_bytes(b"x")
-    paths = _find_images(tmp_path, "xiaohongshu", "2026-08-12")
+    paths = _find_images(tmp_path, "toutiao", "2026-08-12")
     assert paths == [
-        "/output/2026-08-12/images/xiaohongshu_1.png",
-        "/output/2026-08-12/images/xiaohongshu_2.png",
+        "/output/2026-08-12/images/toutiao_1.png",
+        "/output/2026-08-12/images/toutiao_2.png",
     ]
 
 

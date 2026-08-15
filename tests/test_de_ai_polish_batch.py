@@ -11,8 +11,8 @@ def _pc(platform, body, title="T"):
 
 
 def test_polish_all_batched_calls_m3_once():
-    """5 platforms → 1 M3 call (not 5)."""
-    contents = {p: _pc(p, f"{p} body") for p in ["wechat", "xiaohongshu", "toutiao", "zhihu", "douyin"]}
+    """2 platforms → 1 M3 call (not 2)."""
+    contents = {p: _pc(p, f"{p} body") for p in ["wechat", "toutiao"]}
 
     call_count = [0]
     def fake_complete(*args, **kwargs):
@@ -29,7 +29,7 @@ def test_polish_all_batched_calls_m3_once():
 
     assert call_count[0] == 1
     assert result["wechat"].body == "polished wechat body"
-    assert result["xiaohongshu"].body == "polished xiaohongshu body"
+    assert result["toutiao"].body == "polished toutiao body"
 
 
 def test_polish_all_batched_modifies_contents_in_place():
@@ -59,7 +59,7 @@ def test_polish_all_batched_skips_unchanged_body():
 
 def test_polish_all_batched_falls_back_to_per_platform_on_failure():
     """If batched M3 call raises, fall back to per-platform polish_all."""
-    contents = {p: _pc(p, f"{p} body") for p in ["wechat", "xiaohongshu"]}
+    contents = {p: _pc(p, f"{p} body") for p in ["wechat", "toutiao"]}
 
     def fake_complete(*args, **kwargs):
         raise RuntimeError("batched call failed")

@@ -175,10 +175,10 @@ def polish_all_batched(contents: Dict) -> Dict:
         f"--- {p} ---\n{c.body}" for p, c in contents.items()
     )
     user = (
-        "请将下面 5 个平台的正文分别做去 AI 味改写（更口语、更具体、保留事实）。\n"
+        "请将下面 2 个平台的正文分别做去 AI 味改写（更口语、更具体、保留事实）。\n"
         "严格按以下 JSON 格式返回，不要任何额外解释：\n"
         '{"polished": {"wechat": "改写后的公众号正文", '
-        '"xiaohongshu": "改写后的小红书正文", ...}}\n\n'
+        '"toutiao": "改写后的头条正文"}}\n\n'
         f"原文：\n{bodies_text}"
     )
     try:
