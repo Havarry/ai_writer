@@ -42,6 +42,15 @@ class Curator:
             seeds_path = data_dir() / "seeds.json"
         return load_seeds(seeds_path)
 
+    @staticmethod
+    def list_verified(seeds_path: Optional[Path] = None) -> List[dict]:
+        """返回 verified seeds 的 dict 列表（agent 用来挑主题）。
+
+        这是 Curator 的"简化"接口：去掉热点加权 / 60 天 dedup，
+        由 agent 直接在对话中决定选哪个 seed。
+        """
+        return [s.to_dict() for s in Curator._load_seeds(seeds_path) if s.verified]
+
     def pick_seed(
         self,
         rng: Optional[random.Random] = None,

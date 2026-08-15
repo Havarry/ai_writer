@@ -6,7 +6,7 @@
 
 为个人/团队内容创作者提供一个**端到端的图文生产流水线**，把"古诗词冷知识"这种垂直内容做成可日更的产品。
 
-- **2 平台覆盖**：公众号、今日头条
+- **2 平台覆盖**：公众号、今日头条（agent 对话驱动生成，mmx CLI 只用于非文本操作）
 - **每平台独立调性**：公众号/知乎=学术，小红书/头条/抖音=脑洞
 - **每平台独立格式**：标题字数、正文长度、图片比例（aspect_ratio）都不同
 - **质量保证**：去 AI 味 + Kimi 跨模型预审 + MiniMax M3 fallback
@@ -121,6 +121,81 @@ python run.py  # 启动 FastAPI + 调度器
 | **copy-editing SKILL（手动装）** | 因 `npx skills add` v1.5.18 CLI bug 无法自动装，从 `coreyhaines31/marketingskills` repo（44.4k ⭐）手动复制 `skills/copy-editing/` 到 `.claude/skills/copy-editing/`（含 SKILL.md + references/ + evals/）。内容已审计（仅 marketing copy 框架，无指令注入）。rollback: `rm -rf .claude/skills/copy-editing` |
 | **search 接管 today_hot** | `src/knowledge_base/curator.py` 的 `_get_today_hot_via_search()` 通过 mmx search query 拿 top-3 热点；任何失败回退硬编码 `"无"` |
 | **vision 软告警（opt-in）** | `ENABLE_VISION_CHECK=1` 时 image gen 后调 vision describe；不匹配仅写 incident + image_meta，不阻塞 pipeline |
+
+## 🤖 Agent-Driven Content Generation (2026-08-15+)
+
+**Architecture**: Claude (agent) generates article content via conversation.
+mmx CLI is used only for non-text operations (image generation, search, TTS, music).
+
+### Standard Operating Procedure
+
+When user says "帮我生成今天的文章":
+
+1. **Research**: `mmx search query --q "古诗词 热点 近30天"` (1-3 queries)
+2. **Topic**: pick from `data/seeds.json` verified (avoid last 7 days)
+3. **Write** (apply copy-editing SKILL's Seven Sweeps):
+   - 公众号 (1500-2500 字): scholarly + accessible
+   - 头条 (300-500 字): same angle, shorter
+4. **Image prompt** (per image, content-aware):
+   - Must include: 风格 / 主元素 / 构图 / 质感 / 负面约束
+   - Standard scaffold: "国风水墨长卷, {主元素}, 留白构图, 墨色浓淡晕染, 生宣纸纹理, 绢本设色质感, 赭石石青淡墨, 无人物面部特写, 无文字, 无水印, 无现代元素"
+5. **Image**: `mmx image generate --aspect-ratio 9:16 --out <path>`
+6. **Write markdown**: `output/<date>/wechat.md` + `toutiao.md`
+7. **Verify**: `python run.py` → browser `/preview/<date>`
+
+### Seven Sweeps Checklist (apply before final write)
+
+- [ ] Clarity — 标题直接破题，不用模糊铺垫
+- [ ] Voice — 学术严谨 + 口语化
+- [ ] So What — 解释读者关心的具体理由
+- [ ] Prove It — 至少 3 处可验证事实
+- [ ] Specific — 数字 / 名物 / 年代代替概括
+- [ ] Emotion — 结尾落到读者能做的具体事
+- [ ] Zero Risk — 不夸大 / 不误导 / 引文带出处
+
+### Image Prompt Template
+
+`国风水墨长卷, {内容相关主元素}, 留白构图, 墨色浓淡晕染, 生宣纸纹理, 绢本设色质感, 赭石石青淡墨, 无人物面部特写, 无文字, 无水印, 无现代元素`
+
+Parameters: `--aspect-ratio 9:16`, `--out output/<date>/images/<platform>_1.png`
+
+### Image Style Constants
+
+- Aspect: **9:16** (mobile vertical) for both platforms
+- Style: 国风水墨 (ink wash Chinese)
+- Quality: HD (image-01 default)
+- No text in image, no watermark, no modern elements, no human face close-ups
+
+### Curator (simplified)
+
+`Curator.list_verified()` returns verified seed list. Agent uses simple logic:
+- Avoid seeds used in last 7 days
+- Prefer seeds with tags matching search query keywords
+
+`Curator.pick_seed()` (legacy) kept for backward compat but not called by agent.
+
+### Image Generation (manual via mmx)
+
+```bash
+mmx image generate \
+  --prompt "{prompt}" \
+  --aspect-ratio 9:16 \
+  --out output/<date>/images/wechat_1.png
+mmx image generate \
+  --prompt "{prompt}" \
+  --aspect-ratio 9:16 \
+  --out output/<date>/images/toutiao_1.png
+```
+
+### Error Handling
+
+| 情形 | Agent 行为 |
+|---|---|
+| mmx search 超时 | fallback 硬编码 "今日古诗词热点" |
+| mmx image generate 失败 | 报告错误，让用户决定（改 prompt / 接受无图 / 重跑） |
+| markdown 文件已存在 | 备份 `.md.bak` 再写 |
+| seed 7 天内重复 | curator 提示 + agent 选下一个 |
+| mmx CLI 完全不可用 | 仍写 markdown（无图），提示用户人工补 |
 (deleted)| **polish_all_batched：5 M3 调用 → 1** | batch 失败时静默回退 per-platform polish_all；meta['de_ai_polish'] 在 batched 路径仍写入（用于 telemetry parity） |
 
 ## ⚠️ 已知限制
