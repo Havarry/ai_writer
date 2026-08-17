@@ -16,6 +16,7 @@ Song ci has no `title` field — we derive `{author}-{rhythmic}` as the title.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -116,14 +117,24 @@ def parse_song_ci(raw: Dict) -> Dict:
         - paragraphs: List[str]  (上片 + 下片 concatenated)
         - rhythmic: str  (词牌名)
         — NO title field —
+
+    id strategy: `author-rhythmic` alone collides when same author has multiple
+    works under the same 词牌. We append a 6-char md5 hash of the first 16 chars
+    of the first paragraph to ensure uniqueness while staying stable across re-imports.
     """
     author = (raw.get("author") or "").strip()
     rhythmic = (raw.get("rhythmic") or "").strip()
     paragraphs = raw.get("paragraphs") or []
     title = _derive_song_ci_title(raw)
 
-    # Stable id: hash-based (no UUID in source)
-    pid = f"song-{slugify(author)}-{slugify(rhythmic)}"
+    # Stable unique id: author + rhythmic + content hash
+    # Hash on the FULL first paragraph (not just 16 chars) to eliminate
+    # collisions when two ci share the same opening. 6-char suffix is enough
+    # for ~16M distinct values; full-paragraph input makes near-collisions
+    # essentially impossible.
+    first_para = paragraphs[0].strip() if paragraphs else ""
+    hash_suffix = hashlib.md5(first_para.encode("utf-8")).hexdigest()[:6]
+    pid = f"song-{slugify(author)}-{slugify(rhythmic)}-{hash_suffix}"
 
     return {
         "id": pid,

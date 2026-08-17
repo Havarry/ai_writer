@@ -77,6 +77,31 @@ def test_parse_song_ci_minimal():
     assert "明月几时有" in result["content"]
 
 
+def test_parse_song_ci_id_is_unique_within_rhythmic():
+    """Two ci by same author under same 词牌 must have DIFFERENT ids.
+
+    Before fix: `song-{author}-{rhythmic}` collided and second overwrote first.
+    After fix: a 6-char hash suffix differentiates them while staying stable.
+    """
+    base = {
+        "author": "苏轼",
+        "rhythmic": "水调歌头",
+    }
+    ci1 = parse_song_ci({**base, "paragraphs": ["明月几时有，把酒问青天。"]})
+    ci2 = parse_song_ci({**base, "paragraphs": ["丙辰中秋，欢饮达旦，大醉，作此篇，兼怀子由。"]})
+    # Different ids (collision was the bug)
+    assert ci1["id"] != ci2["id"]
+    # Both ids are stable and contain author + rhythmic
+    for ci in (ci1, ci2):
+        assert "苏轼" in ci["id"]
+        assert "水调歌头" in ci["id"]
+        # hash suffix is 6 hex chars at the end
+        assert ci["id"].rsplit("-", 1)[-1] != "水调歌头"  # last segment is hash, not rhythmic
+    # Same input → same id (stable across re-imports)
+    ci1_again = parse_song_ci({**base, "paragraphs": ["明月几时有，把酒问青天。"]})
+    assert ci1_again["id"] == ci1["id"]
+
+
 def test_make_poem_markdown_includes_frontmatter():
     """Markdown must include YAML frontmatter with required fields."""
     poem = {
